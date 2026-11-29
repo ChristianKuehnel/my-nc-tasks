@@ -25,6 +25,8 @@ import {
   type FetchLike,
 } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
+import { readCache } from '@/services/storage/read-cache';
+import { CalDAVError } from '@/services/caldav/http';
 import { TaskButton, TaskField } from './task-controls';
 import { TaskEditor } from './task-editor';
 
@@ -180,24 +182,36 @@ export function TasksScreen({
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(!selected);
   const pending = useRef(false);
-  const load = useCallback(
-    () => listTasks(session, calendar, options),
-    [session, calendar, options],
-  );
+  const load = useCallback(async () => {
+    const items = await listTasks(session, calendar, options);
+    void readCache.writeTasks(session, calendar.url, items);
+    return items;
+  }, [session, calendar, options]);
   const message = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
 
   useEffect(() => {
     if (selected) return;
     let active = true;
+    let fresh = false;
+    const cached = calendar.canRead
+      ? readCache.readTasks(session, calendar.url).then((snapshot) => {
+          if (active && !fresh && snapshot !== null) setTasks(snapshot);
+        })
+      : Promise.resolve();
     load()
       .then((items) => {
         if (active) {
+          fresh = true;
           setTasks(items);
           setStale(false);
         }
       })
-      .catch((err: unknown) => {
-        if (active) setError(message(err));
+      .catch(async (err: unknown) => {
+        await cached;
+        if (active) {
+          if (isAccessError(err)) setTasks(null);
+          setError(message(err));
+        }
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -205,7 +219,7 @@ export function TasksScreen({
     return () => {
       active = false;
     };
-  }, [load, selected]);
+  }, [load, selected, session, calendar.url, calendar.canRead]);
 
   const back = () => {
     if (pending.current) return;
@@ -233,6 +247,7 @@ export function TasksScreen({
       }
     } catch (err) {
       setStale(true);
+      if (isAccessError(err)) setTasks(null);
       setError(saved ? `Change saved, but refresh failed: ${message(err)}` : message(err));
     } finally {
       pending.current = false;
@@ -268,7 +283,7 @@ export function TasksScreen({
       <TaskRow
         key={item.url}
         name={name}
-        busy={busy}
+        busy={busy && !stale}
         completed={entry.completed}
         onOpen={() => onOpenTask?.(item)}
         due={entry.due?.value}
@@ -315,7 +330,7 @@ export function TasksScreen({
         >
           <TaskButton
             label={selected ? 'Back to tasks' : 'Back to lists'}
-            disabled={busy}
+            disabled={busy && !stale}
             onPress={back}
           />
           <View style={headerStyles.row}>
@@ -334,6 +349,9 @@ export function TasksScreen({
             </Pressable>
           </View>
           {!calendar.canWrite && <Text style={{ color: colors.muted }}>Read-only list</Text>}
+          {!selected && stale && tasks !== null && (
+            <Text style={{ color: colors.muted }}>Showing saved tasks · read-only</Text>
+          )}
           {error && (
             <Text accessibilityRole="alert" style={{ color: colors.error }}>
               {error}
@@ -398,5 +416,11 @@ export function TasksScreen({
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+function isAccessError(error: unknown): boolean {
+  return (
+    error instanceof CalDAVError && ['unauthorized', 'forbidden', 'not_found'].includes(error.code)
   );
 }

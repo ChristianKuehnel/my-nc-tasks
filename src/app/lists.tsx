@@ -26,6 +26,7 @@ export default function ListsRoute() {
 
   return (
     <ListsScreen
+      key={JSON.stringify([session.serverUrl, session.loginName])}
       session={session}
       onOpenSmartView={(view) => router.push({ pathname: '/smart-tasks', params: { view } })}
       onOpenList={

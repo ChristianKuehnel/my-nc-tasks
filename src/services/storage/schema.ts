@@ -63,6 +63,15 @@ const migrations = [
 
   CREATE INDEX pending_operations_by_account ON pending_operations (account_id, id);
   `,
+  `
+  CREATE TABLE read_snapshots (
+    server_url TEXT NOT NULL,
+    login_name TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (server_url, login_name, scope)
+  );
+  `,
 ] as const;
 
 export const STORAGE_SCHEMA_VERSION = migrations.length;

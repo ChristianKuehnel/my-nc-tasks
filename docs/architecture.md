@@ -410,8 +410,17 @@ Lists, tasks, share metadata, sync cursors, and pending operations are
 scoped to a server/login pair. The schema stores raw VTODO text and ETags
 without rewriting either. Foreign keys enforce account and list boundaries;
 removing a list snapshot does not delete pending edits. App passwords remain
-in SecureStore. This phase does not open the database from the UI or change
-the current network-first load behavior.
+in SecureStore.
+
+### Cached reads (Phase 3.2)
+
+An account-scoped snapshot table holds the last successful readable list
+overview and task resources from lists opened online. The UI starts its
+network request and cache read together; a late cache response cannot
+replace a fresh result. Saved task rows have no write ETag. Cached lists are
+read-only, and explicit authorization failures hide saved data. Storage
+failure falls back to network loading. This does not prefetch all lists,
+refresh smart views, or queue offline edits.
 
 ## Data safety principles
 
