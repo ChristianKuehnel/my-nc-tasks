@@ -135,13 +135,30 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
             accessibilityLabel="Create a new task list"
             style={({ pressed }) => [styles.newButton, pressed ? styles.pressed : null]}
             onPress={openCreate}
-            disabled={busy}
+            disabled={busy || lists.isCached}
           >
             <Text style={styles.newButtonText}>+ New list</Text>
           </Pressable>
         </View>
 
-        {lists.trashSupported && (
+        {lists.isCached && (
+          <View>
+            <Text style={styles.emptyText}>
+              {lists.error
+                ? 'Offline — showing saved lists.'
+                : 'Showing saved lists while refreshing.'}
+            </Text>
+            {lists.error && (
+              <RowButton
+                label="Retry"
+                accessibilityLabel="Retry loading task lists"
+                disabled={busy}
+                onPress={lists.refresh}
+              />
+            )}
+          </View>
+        )}
+        {!lists.isCached && lists.trashSupported && (
           <RowButton
             label={showTrash ? 'Back to task lists' : 'Trash'}
             accessibilityLabel={showTrash ? 'Back to task lists' : 'Open Trash'}
@@ -153,7 +170,7 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
           />
         )}
 
-        {lists.trashSupported && showTrash ? (
+        {!lists.isCached && lists.trashSupported && showTrash ? (
           <Section title="Trash">
             {lists.trashed.length === 0 && <Text style={styles.emptyText}>Trash is empty.</Text>}
             {lists.trashed.map((calendar) => (
@@ -198,16 +215,25 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
                     name={calendar.displayName}
                     subtitle={shareSubtitle(lists.getShares(calendar.url))}
                     busy={busy}
-                    onRename={() => openRename(calendar)}
-                    onOpen={calendar.canRead && onOpenList ? () => onOpenList(calendar) : undefined}
-                    onShare={lists.sharingSupported ? () => openShare(calendar) : undefined}
+                    onRename={!lists.isCached ? () => openRename(calendar) : undefined}
+                    onOpen={
+                      calendar.canRead && onOpenList
+                        ? () =>
+                            onOpenList(lists.isCached ? { ...calendar, canWrite: false } : calendar)
+                        : undefined
+                    }
+                    onShare={
+                      !lists.isCached && lists.sharingSupported
+                        ? () => openShare(calendar)
+                        : undefined
+                    }
                     onTrash={
-                      lists.trashSupported && calendar.canWrite
+                      !lists.isCached && lists.trashSupported && calendar.canWrite
                         ? () => setDialog({ kind: 'trash', calendar })
                         : undefined
                     }
                     onDelete={
-                      lists.trashSupported
+                      lists.isCached || lists.trashSupported
                         ? undefined
                         : () => setDialog({ kind: 'delete', calendar })
                     }
@@ -224,8 +250,17 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
                     name={calendar.displayName}
                     subtitle={calendar.canWrite ? 'Shared with you' : 'Shared with you · read-only'}
                     busy={busy}
-                    onUnsubscribe={() => setDialog({ kind: 'unsubscribe', calendar })}
-                    onOpen={calendar.canRead && onOpenList ? () => onOpenList(calendar) : undefined}
+                    onUnsubscribe={
+                      !lists.isCached
+                        ? () => setDialog({ kind: 'unsubscribe', calendar })
+                        : undefined
+                    }
+                    onOpen={
+                      calendar.canRead && onOpenList
+                        ? () =>
+                            onOpenList(lists.isCached ? { ...calendar, canWrite: false } : calendar)
+                        : undefined
+                    }
                   />
                 ))}
               </Section>

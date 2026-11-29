@@ -322,6 +322,16 @@ discoverable in Trash but not in active lists, without needing a share fixture.
 | Nextcloud web                 | User confirmed the fresh read-only share appeared both in the Nextcloud web UI and in my-nc-tasks. The trashed test collection was not visible as an active list.                                                                                                    | Which web view showed the share (Tasks or Calendar)                                          |
 | iOS Reminders                 | The trashed test collection was not visible as an active list.                                                                                                                                                                                                       | Visibility of an active share                                                                |
 
+### Phase 3.2: cached reads on iPhone
+
+In Expo Go, load the list overview and open a disposable list containing a
+task while online. Enable airplane mode, fully close and reopen the app,
+then open the same list. The saved lists and tasks should remain readable,
+with write actions disabled. Reconnect, retry the list overview, and reopen
+the list to verify that current server results and write actions return.
+Lists never opened online do not yet have cached tasks. Smart views,
+cross-list prefetch, and offline edits are not included in this check.
+
 ## Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main`

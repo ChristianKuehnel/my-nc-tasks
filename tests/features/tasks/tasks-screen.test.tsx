@@ -2,7 +2,11 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { TasksScreen } from '@/features/tasks/tasks-screen';
 import * as service from '@/services/caldav';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
+import { readCache } from '@/services/storage/read-cache';
 
+jest.mock('@/services/storage/read-cache', () => ({
+  readCache: { readTasks: jest.fn(), writeTasks: jest.fn() },
+}));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'mock-uid' }));
 jest.mock('@/services/caldav', () => ({
   ...jest.requireActual('@/services/caldav'),
@@ -35,7 +39,36 @@ const item = {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.mocked(readCache.readTasks).mockResolvedValue(null);
   jest.mocked(service.listTasks).mockResolvedValue([item]);
+});
+
+it('shows saved tasks while a request is pending and keeps them read-only on failure', async () => {
+  const cached = { ...item, etag: null };
+  jest.mocked(readCache.readTasks).mockResolvedValue([cached]);
+  let failRequest!: (error: Error) => void;
+  jest.mocked(service.listTasks).mockReturnValue(
+    new Promise((_, reject) => {
+      failRequest = reject;
+    }),
+  );
+  const onOpenTask = jest.fn();
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={calendar}
+      onBack={jest.fn()}
+      onOpenTask={onOpenTask}
+    />,
+  );
+  const open = await screen.findByRole('button', { name: 'Open Buy milk' });
+  await fireEvent.press(open);
+  expect(onOpenTask).toHaveBeenCalledWith(cached);
+  expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
+  failRequest(new Error('No connection'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No connection');
+  expect(open).toBeOnTheScreen();
+  expect(readCache.writeTasks).not.toHaveBeenCalled();
 });
 
 it('adds a task and reloads the list', async () => {
