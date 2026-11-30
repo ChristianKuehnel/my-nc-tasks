@@ -7,6 +7,7 @@ const actionIcons = {
   rename: 'pencil-outline',
   share: 'share-variant-outline',
   trash: 'trash-can-outline',
+  unsubscribe: 'link-off',
 } as const;
 
 export function TaskIconButton({

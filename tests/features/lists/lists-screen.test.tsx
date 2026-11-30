@@ -246,12 +246,17 @@ describe('ListsScreen', () => {
 
   it('renders labeled icon-only actions with full-sized touch targets', async () => {
     await renderScreen({ trashSupported: true, sharingSupported: true, isMutating: true });
-    for (const name of ['Rename Tasks', 'Share Tasks', 'Move Tasks to Trash']) {
+    for (const name of [
+      'Rename Tasks',
+      'Share Tasks',
+      'Move Tasks to Trash',
+      "Unsubscribe from Bob's Tasks",
+    ]) {
       const button = screen.getByRole('button', { name });
       expect(button).toBeDisabled();
       expect(button).toHaveStyle({ minWidth: 44, minHeight: 44 });
     }
-    for (const text of ['Rename', 'Share', 'Move to Trash']) {
+    for (const text of ['Rename', 'Share', 'Move to Trash', 'Unsubscribe']) {
       expect(screen.queryByText(text)).toBeNull();
     }
   });

@@ -273,7 +273,9 @@ disposable task list and add a task using Nextcloud Tasks. In Expo Go, use
 the **Move to Trash** icon (outlined trash can) and confirm the list
 disappears from the active view.
 Open **Trash**, restore the list, and confirm that both the list and its
-task return. Shared lists should still offer only **Unsubscribe**.
+task return. Shared lists should still offer only the broken-link
+**Unsubscribe** icon. Tap it and verify the confirmation appears before
+the shared list is removed.
 
 On a server without positive calendar trash retention, **Trash** and
 **Move to Trash** are not offered. **Delete** is a separate action with
