@@ -44,35 +44,42 @@ function requireAccess(calendar: CalDAVCalendar, write = false): void {
   }
 }
 
-function taskUrl(calendar: CalDAVCalendar, href: string): string {
-  const parent = new URL(calendar.url);
+function taskUrl(calendar: CalDAVCalendar, href: string, stage = 'ITEM'): string {
+  const invalid = (reason: string) =>
+    new CalDAVError(
+      'bad_request',
+      `Task URL must identify an item directly in this list. [DAV-${stage}-${reason}]`,
+    );
   // PROPFIND and REPORT can use different hex case for the same encoded
   // path. Normalize escapes without decoding separators or changing slug case.
   const normalize = (path: string) => path.replace(/%[0-9a-f]{2}/gi, (hex) => hex.toUpperCase());
-  const base = normalize(parent.pathname).replace(/\/?$/, '/');
+  let parent: URL;
+  let base: string;
+  let url: URL;
   try {
-    const url = new URL(href, new URL(base, parent));
-    const path = normalize(url.pathname);
-    const name = decodeURIComponent(path.slice(base.length));
-    if (
-      url.origin === parent.origin &&
-      path.startsWith(base) &&
-      name !== '' &&
-      name !== '.' &&
-      name !== '..' &&
-      !/[\\/]/.test(name) &&
-      !url.search &&
-      !url.hash &&
-      !url.username &&
-      !url.password
-    ) {
-      url.pathname = path;
-      return url.href;
-    }
+    parent = new URL(calendar.url);
+    base = normalize(parent.pathname).replace(/\/?$/, '/');
+    url = new URL(href, new URL(base, parent));
   } catch {
-    // Unsafe or malformed href; never pass it to the authenticated client.
+    throw invalid('PARSE');
   }
-  throw new CalDAVError('bad_request', 'Task URL must identify an item directly in this list.');
+  if (url.origin !== parent.origin) throw invalid('ORIGIN');
+  if (url.search || url.hash || url.username || url.password) throw invalid('EXTRA');
+  const path = normalize(url.pathname);
+  if (!path.startsWith(base)) throw invalid('LIST');
+  let name: string;
+  try {
+    name = decodeURIComponent(path.slice(base.length));
+  } catch {
+    throw invalid('ESCAPE');
+  }
+  if (name === '' || name === '.' || name === '..' || /[\\/]/.test(name)) throw invalid('CHILD');
+  try {
+    url.pathname = path;
+    return url.href;
+  } catch {
+    throw invalid('NORMALIZE');
+  }
 }
 
 function strongEtag(etag: string | null): string {
@@ -144,8 +151,9 @@ export async function listTasks(
     if (response.status !== 207 || response.headers['content-range'])
       throw new CalDAVError('server_error', 'Expected a complete task multistatus.');
     const seen = new Set<string>();
+    const stage = depth === '0' ? 'BATCH' : withData ? 'FULL' : 'INDEX';
     return parseTaskReport(response.body, withData).map(({ href, ...entry }) => {
-      const url = taskUrl(calendar, href);
+      const url = taskUrl(calendar, href, stage);
       if (seen.has(url)) throw new CalDAVError('server_error', 'Duplicate task in report.');
       seen.add(url);
       return { ...entry, url };

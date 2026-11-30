@@ -299,6 +299,10 @@ credentials. Set `NC_TEST_TASK_DOWNLOADS=1` and keep `NC_TEST_CREATE=0` to
 also check batched task downloads. The dedicated account needs a readable
 task list containing at least one task. The check compares a REPORT body
 to GET without printing task contents and reports only aggregate counts.
+If an iPhone refresh rejects a task URL, copy only the bracketed
+`DAV-…` code shown in the error. It identifies the request phase and the
+failed URL check without disclosing the actual DAV href. Do not share raw
+request URLs, credentials, or task contents.
 Only on a dedicated test account, change `NC_TEST_CREATE`
 to `1` to also run a full mutation round-trip: create a list named
 `CalDAV check Ü & …`, rename it, and delete it with the
