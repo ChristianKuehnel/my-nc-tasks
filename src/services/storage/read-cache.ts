@@ -1,4 +1,5 @@
 import type { CalDAVCalendar, CalDAVCredentials, DavTask } from '@/services/caldav';
+import type { SavedTask } from '@/services/caldav/tasks';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
 
 type Account = Pick<CalDAVCredentials, 'serverUrl' | 'loginName'>;
@@ -44,13 +45,17 @@ export function createReadCache(open: () => Promise<CacheDatabase>) {
   return {
     readLists: (account: Account) => read<CalDAVCalendar[]>(account, 'lists'),
     writeLists: (account: Account, lists: CalDAVCalendar[]) => write(account, 'lists', lists),
-    async readTasks(account: Account, listUrl: string): Promise<DavTask[] | null> {
-      const rows = await read<{ url: string; source: string }[]>(account, `tasks:${listUrl}`);
+    async readTasks(account: Account, listUrl: string): Promise<SavedTask[] | null> {
+      const rows = await read<{ url: string; source: string; revision?: string | null }[]>(
+        account,
+        `tasks:${listUrl}`,
+      );
       try {
         return (
-          rows?.map(({ url, source }) => ({
+          rows?.map(({ url, source, revision }) => ({
             url,
             etag: null,
+            syncRevision: revision ?? null,
             resource: parseVTodoResource(source),
           })) ?? null
         );
@@ -62,7 +67,11 @@ export function createReadCache(open: () => Promise<CacheDatabase>) {
       write(
         account,
         `tasks:${listUrl}`,
-        tasks.map(({ url, resource }) => ({ url, source: resource.serialize() })),
+        tasks.map(({ url, etag, resource }) => ({
+          url,
+          source: resource.serialize(),
+          revision: etag,
+        })),
       ),
   };
 }

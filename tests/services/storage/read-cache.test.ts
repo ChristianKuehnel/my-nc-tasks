@@ -30,6 +30,7 @@ it('isolates saved task snapshots by account and list, without restoring write r
     expect(await cache.readTasks(account, '/other/')).toBeNull();
     const rows = await cache.readTasks(account, list);
     expect(rows?.[0].etag).toBeNull();
+    expect(rows?.[0].syncRevision).toBe('"revision"');
     expect(rows?.[0].resource.serialize()).toBe(source);
     await cache.writeTasks(account, list, []);
     expect(await cache.readTasks(account, list)).toEqual([]);

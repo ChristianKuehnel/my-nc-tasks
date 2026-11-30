@@ -313,9 +313,8 @@ escaped summary.
 
 ## Basic task CRUD (Phase 2.2)
 
-`src/services/caldav/tasks.ts` queries a single collection for VTODO
-resources and fetches each original body and its ETag together with `GET`.
-This avoids using a REPORT snapshot's ETag for a separately fetched body.
+`src/services/caldav/tasks.ts` keeps each VTODO body paired with its own
+ETag, whether returned in one REPORT or by the compatibility GET path.
 Only direct children of the selected collection are accepted. Reads and
 writes use the discovered privileges; the server is still authoritative.
 
@@ -415,12 +414,32 @@ in SecureStore.
 ### Cached reads (Phase 3.2)
 
 An account-scoped snapshot table holds the last successful readable list
-overview and task resources from lists opened online. The UI starts its
-network request and cache read together; a late cache response cannot
-replace a fresh result. Saved task rows have no write ETag. Cached lists are
+overview and task resources from lists opened online. List discovery races
+the cache read; task loading reads the cache first to pick the appropriate
+REPORT. Saved task rows have no write ETag. Cached lists are
 read-only, and explicit authorization failures hide saved data. Storage
 failure falls back to network loading. This does not prefetch all lists,
 refresh smart views, or queue offline edits.
+
+### Batched task refresh (Phase 3.3, #67)
+
+A cold list load asks for full calendar data and ETags in one
+`calendar-query` REPORT. With a saved snapshot, an ETag-only inventory
+revalidates bodies with matching strong ETags. New, changed, or unversioned
+resources are downloaded in `calendar-multiget` batches of up to 50. When a
+server explicitly rejects or limits a bulk operation, the client falls back
+to an inventory, smaller batches, or per-resource GETs as appropriate.
+
+Only a complete successful refresh can replace the snapshot and apply
+removals. Malformed XML, failed report entries, missing batch responses,
+and revisions that change between requests fail the refresh. Saved rows
+stay visible and read-only while refreshing or after a transient failure.
+Stored revisions are used only for comparison; only a server-verified
+revision becomes a write precondition. REPORT text keeps the full
+iCalendar content without trimming or reserializing it, although XML
+normalizes literal line endings. This uses neither sync tokens nor
+background prefetch. Smart views benefit from bulk reads but do not yet
+persist their own snapshots.
 
 ## Data safety principles
 

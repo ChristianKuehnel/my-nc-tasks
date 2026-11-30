@@ -295,7 +295,11 @@ gitignored `.env.nc-test`. Do not print or commit the values.
 ```
 
 This checks discovery without writing data; the suite skips without
-credentials. Only on a dedicated test account, change `NC_TEST_CREATE`
+credentials. Set `NC_TEST_TASK_DOWNLOADS=1` and keep `NC_TEST_CREATE=0` to
+also check batched task downloads. The dedicated account needs a readable
+task list containing at least one task. The check compares a REPORT body
+to GET without printing task contents and reports only aggregate counts.
+Only on a dedicated test account, change `NC_TEST_CREATE`
 to `1` to also run a full mutation round-trip: create a list named
 `CalDAV check Ü & …`, rename it, and delete it with the
 `X-NC-CalDAV-No-Trashbin: 1` header (a real permanent delete, not a
@@ -325,12 +329,23 @@ discoverable in Trash but not in active lists, without needing a share fixture.
 ### Phase 3.2: cached reads on iPhone
 
 In Expo Go, load the list overview and open a disposable list containing a
-task while online. Enable airplane mode, fully close and reopen the app,
-then open the same list. The saved lists and tasks should remain readable,
-with write actions disabled. Reconnect, retry the list overview, and reopen
-the list to verify that current server results and write actions return.
+task while online. Return to the list overview, enable airplane mode, and
+open the same list without closing Expo Go. The saved lists and tasks
+should remain readable, with write actions disabled. Reconnect, retry the
+list overview, and reopen the list to verify that current server results
+and write actions return. A fully offline cold start requires a standalone
+build with its bundle included.
 Lists never opened online do not yet have cached tasks. Smart views,
 cross-list prefetch, and offline edits are not included in this check.
+
+### Phase 3.3: compare first load and refresh on iPhone
+
+On the #67 branch, open a large list without a local snapshot (if available)
+and compare the time to first rows with the previous build. Then reopen or
+refresh a previously loaded list, such as Personal or Einkaufsliste, and
+check that rows stay visible throughout. On a disposable list, change one
+task from Nextcloud web, refresh on iPhone, and verify that the change
+appears and editing is available once the refresh finishes.
 
 ## Continuous integration
 
