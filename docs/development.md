@@ -270,7 +270,8 @@ run `pnpm format && pnpm check` before committing/pushing.
 
 On a dedicated Nextcloud account with calendar trash enabled, create a
 disposable task list and add a task using Nextcloud Tasks. In Expo Go, use
-**Move to Trash** and confirm the list disappears from the active view.
+the **Move to Trash** icon (outlined trash can) and confirm the list
+disappears from the active view.
 Open **Trash**, restore the list, and confirm that both the list and its
 task return. Shared lists should still offer only **Unsubscribe**.
 
