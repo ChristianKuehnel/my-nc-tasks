@@ -153,6 +153,43 @@ describe('task hierarchy and moves', () => {
 });
 
 describe('task downloads', () => {
+  it('loads an accented list when discovery and REPORTs differ in percent-escape case', async () => {
+    const accented = { ...calendar, url: `${credentials.serverUrl}/calendars/user/testm%C3%BCll/` };
+    const href = '/calendars/user/testm%c3%bcll/t%C3%a4sk.ics';
+    const canonicalHref = '/calendars/user/testm%C3%BCll/t%C3%A4sk.ics';
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(multistatus(entry(href, '"one"', source)))
+      .mockResolvedValueOnce(multistatus(entry(canonicalHref, '"two"')))
+      .mockResolvedValueOnce(multistatus(entry(href, '"two"', source)))
+      .mockResolvedValueOnce(multistatus(entry(href, '"two"')));
+    const [cold] = await listTasks(credentials, accented, { fetchImpl });
+    expect(cold.url).toBe(`${credentials.serverUrl}${canonicalHref}`);
+    const [changed] = await listTasks(credentials, accented, { fetchImpl }, [
+      { ...cold, etag: null, syncRevision: cold.etag },
+    ]);
+    expect(fetchImpl.mock.calls[2][1].body).toContain(`<D:href>${canonicalHref}</D:href>`);
+    expect(changed.url).toBe(cold.url);
+    expect(changed.etag).toBe('"two"');
+    const [unchanged] = await listTasks(credentials, accented, { fetchImpl }, [
+      { ...changed, etag: null, syncRevision: changed.etag },
+    ]);
+    expect(unchanged.resource).toBe(changed.resource);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+
+  it('rejects duplicate report entries that differ only in hex case', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(
+        multistatus(
+          entry(`${calendar.url}t%C3%A4sk.ics`, '"one"', source),
+          entry(`${calendar.url}t%c3%a4sk.ics`, '"one"', source),
+        ),
+      );
+    await expect(listTasks(credentials, calendar, { fetchImpl })).rejects.toThrow('Duplicate task');
+  });
+
   const saved = { ...task, etag: null, syncRevision: task.etag };
   const second = `${calendar.url}second&new.ics`;
 

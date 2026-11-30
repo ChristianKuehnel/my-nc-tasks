@@ -46,13 +46,17 @@ function requireAccess(calendar: CalDAVCalendar, write = false): void {
 
 function taskUrl(calendar: CalDAVCalendar, href: string): string {
   const parent = new URL(calendar.url);
-  const base = parent.pathname.replace(/\/?$/, '/');
+  // PROPFIND and REPORT can use different hex case for the same encoded
+  // path. Normalize escapes without decoding separators or changing slug case.
+  const normalize = (path: string) => path.replace(/%[0-9a-f]{2}/gi, (hex) => hex.toUpperCase());
+  const base = normalize(parent.pathname).replace(/\/?$/, '/');
   try {
     const url = new URL(href, new URL(base, parent));
-    const name = decodeURIComponent(url.pathname.slice(base.length));
+    const path = normalize(url.pathname);
+    const name = decodeURIComponent(path.slice(base.length));
     if (
       url.origin === parent.origin &&
-      url.pathname.startsWith(base) &&
+      path.startsWith(base) &&
       name !== '' &&
       name !== '.' &&
       name !== '..' &&
@@ -61,8 +65,10 @@ function taskUrl(calendar: CalDAVCalendar, href: string): string {
       !url.hash &&
       !url.username &&
       !url.password
-    )
+    ) {
+      url.pathname = path;
       return url.href;
+    }
   } catch {
     // Unsafe or malformed href; never pass it to the authenticated client.
   }
