@@ -163,6 +163,8 @@ const sectionStyles = StyleSheet.create({
   },
 });
 
+type TaskNotice = { kind: 'warning' | 'error'; text: string };
+
 export function TasksScreen({
   session,
   calendar,
@@ -185,10 +187,10 @@ export function TasksScreen({
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(!selected);
-  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<TaskNotice | null>(null);
   const [stale, setStale] = useState(!selected);
   const [edits, setEdits] = useState<QueuedTaskEdit[] | null>(null);
-  const [queueMessage, setQueueMessage] = useState<string | null>(null);
+  const [queueNotice, setQueueNotice] = useState<TaskNotice | null>(null);
   const pending = useRef(false);
   const accept = useCallback(
     (items: DavTask[]) => {
@@ -198,8 +200,6 @@ export function TasksScreen({
     },
     [session, calendar.url],
   );
-  const message = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
-
   useEffect(() => {
     let active = true;
     taskEditQueue.list(session).then(
@@ -207,7 +207,8 @@ export function TasksScreen({
         if (active) setEdits(items);
       },
       () => {
-        if (active) setQueueMessage('Could not open saved edits on this device.');
+        if (active)
+          setQueueNotice({ kind: 'error', text: 'Could not open saved edits on this device.' });
       },
     );
     return () => {
@@ -232,7 +233,7 @@ export function TasksScreen({
       .catch((err: unknown) => {
         if (active) {
           if (isAccessError(err)) setTasks(null);
-          setError(message(err));
+          setNotice(taskFailure(err, true));
         }
       })
       .finally(() => {
@@ -257,8 +258,9 @@ export function TasksScreen({
       return;
     pending.current = true;
     setBusy(true);
-    setError(null);
+    setNotice(null);
     let saved = false;
+    let refreshing = false;
     try {
       if (write) {
         await write();
@@ -269,6 +271,7 @@ export function TasksScreen({
         onEditorRefresh?.();
         onBack();
       } else {
+        refreshing = true;
         setStale(true);
         const previous: SavedTask[] | null =
           tasks?.map((item) => ({
@@ -285,7 +288,7 @@ export function TasksScreen({
     } catch (err) {
       setStale(true);
       if (isAccessError(err)) setTasks(null);
-      setError(saved ? `Change saved, but refresh failed: ${message(err)}` : message(err));
+      setNotice(taskFailure(err, refreshing, saved));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -319,8 +322,7 @@ export function TasksScreen({
             await updateTask(session, calendar, selected, change, options);
             return;
           } catch (err) {
-            if (!(err instanceof CalDAVError && ['network', 'timeout'].includes(err.code)))
-              throw err;
+            if (!isConnectionError(err)) throw err;
           }
         }
         await enqueue();
@@ -331,14 +333,22 @@ export function TasksScreen({
   }
 
   async function syncEdits() {
-    setQueueMessage(null);
+    setQueueNotice(null);
     await run(
       async () => {
         const result = await replayTaskEdits(session);
         setEdits(await taskEditQueue.list(session));
         if (result.status === 'failed') {
-          setQueueMessage(
-            'Could not finish syncing. Unsynced edits are still saved on this device.',
+          setQueueNotice(
+            isConnectionError(result.error)
+              ? {
+                  kind: 'warning',
+                  text: 'Couldn’t reach Nextcloud. Your pending edits are saved on this device. Try syncing again when connected.',
+                }
+              : {
+                  kind: 'error',
+                  text: 'Could not finish syncing. Unsynced edits are still saved on this device.',
+                },
           );
         }
       },
@@ -355,7 +365,7 @@ export function TasksScreen({
       await taskEditQueue.discardConflict(session, id);
       setEdits(await taskEditQueue.list(session));
     } catch {
-      setQueueMessage('Could not discard the local edit.');
+      setQueueNotice({ kind: 'error', text: 'Could not discard the local edit.' });
     } finally {
       pending.current = false;
       setBusy(false);
@@ -467,24 +477,19 @@ export function TasksScreen({
                 : 'Read-only list'}
             </Text>
           )}
-          {!selected && stale && tasks !== null && (
+          {!selected && stale && tasks !== null && notice?.kind !== 'warning' && (
             <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
           )}
-          {error && (
-            <Text accessibilityRole="alert" style={{ color: colors.error }}>
-              {error}
-            </Text>
-          )}
+          {notice && <Notice notice={notice} hasSnapshot={tasks !== null} />}
           {busy && (
             <Text accessibilityLiveRegion="polite" style={{ color: colors.muted }}>
               Working…
             </Text>
           )}
-          {queueMessage && (
-            <Text accessibilityRole="alert" style={{ color: colors.error }}>
-              {queueMessage}
-            </Text>
-          )}
+          {queueNotice &&
+            !(queueNotice.kind === 'warning' && notice?.kind === 'warning' && tasks !== null) && (
+              <Notice notice={queueNotice} />
+            )}
           {selectedEdit && (
             <Text style={{ color: selectedEdit.conflicted ? colors.error : colors.muted }}>
               {selectedEdit.conflicted
@@ -555,6 +560,40 @@ export function TasksScreen({
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
+}
+
+function Notice({ notice, hasSnapshot = true }: { notice: TaskNotice; hasSnapshot?: boolean }) {
+  const colors = useAuthColors();
+  const warning = notice.kind === 'warning' && hasSnapshot;
+  return (
+    <Text
+      accessibilityRole={warning ? undefined : 'alert'}
+      accessibilityLiveRegion={warning ? 'polite' : undefined}
+      style={{ color: warning ? colors.warning : colors.error }}
+    >
+      {notice.kind === 'warning' && !hasSnapshot
+        ? 'Couldn’t reach Nextcloud, and there are no saved tasks for this list. Try again when connected.'
+        : notice.text}
+    </Text>
+  );
+}
+
+function taskFailure(error: unknown, refreshing: boolean, saved = false): TaskNotice {
+  if (refreshing && isConnectionError(error)) {
+    const prefix = saved
+      ? 'Change saved, but Nextcloud couldn’t be reached for a refresh.'
+      : 'Couldn’t reach Nextcloud.';
+    return {
+      kind: 'warning',
+      text: `${prefix} Showing saved tasks. Sync any pending edits when connected.`,
+    };
+  }
+  const text = error instanceof Error ? error.message : 'Something went wrong.';
+  return { kind: 'error', text: saved ? `Change saved, but refresh failed: ${text}` : text };
+}
+
+function isConnectionError(error: unknown): boolean {
+  return error instanceof CalDAVError && (error.code === 'network' || error.code === 'timeout');
 }
 
 function comparisonRevision(task: DavTask): string | null {
