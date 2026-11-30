@@ -418,8 +418,8 @@ overview and task resources from lists opened online. List discovery races
 the cache read; task loading reads the cache first to pick the appropriate
 REPORT. Saved task rows have no write ETag. Cached lists are
 read-only, and explicit authorization failures hide saved data. Storage
-failure falls back to network loading. This does not prefetch all lists,
-refresh smart views, or queue offline edits.
+failure falls back to network loading. Cached reads do not provide offline
+edits or persistent smart views.
 
 ### Batched task refresh (Phase 3.3, #67)
 
@@ -437,9 +437,23 @@ stay visible and read-only while refreshing or after a transient failure.
 Stored revisions are used only for comparison; only a server-verified
 revision becomes a write precondition. REPORT text keeps the full
 iCalendar content without trimming or reserializing it, although XML
-normalizes literal line endings. This uses neither sync tokens nor
-background prefetch. Smart views benefit from bulk reads but do not yet
-persist their own snapshots.
+normalizes literal line endings. Smart views benefit from bulk reads but
+do not yet persist their own snapshots.
+
+### Foreground startup refresh (#60)
+
+After session restore or sign-in, a best-effort queue discovers readable task
+lists and refreshes their SQLite snapshots one at a time, yielding between
+lists. The overview loads independently and never waits for the queue.
+Only a complete refresh replaces a snapshot. A list-specific failure leaves
+that list's cache intact and does not block other lists; a connection or
+credential failure stops the pass.
+
+The queue pauses when a task screen is opened or the app leaves the foreground,
+cancels the active DAV read, and discards late responses. It resumes unfinished
+work on return to the overview, and stops on sign-out. Open lists keep their
+existing cache-first foreground refresh, which does not wait for the queue.
+This is not iOS background execution, periodic sync, or sync-token mode.
 
 ## Data safety principles
 

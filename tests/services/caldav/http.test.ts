@@ -103,6 +103,33 @@ describe('webdavRequest', () => {
     ).rejects.toMatchObject({ code: 'network' });
   });
 
+  it('aborts an in-flight response body without reporting a network error', async () => {
+    const controller = new AbortController();
+    let reading!: () => void;
+    const started = new Promise<void>((resolve) => {
+      reading = resolve;
+    });
+    const fetchImpl: FetchLike = jest.fn(async (_url, init) => ({
+      ...jsonResponse(''),
+      text: () =>
+        new Promise<string>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          reading();
+        }),
+    }));
+    const request = webdavRequest({
+      credentials: CREDENTIALS,
+      method: 'REPORT',
+      url: 'https://cloud.example.com/x',
+      fetchImpl,
+      signal: controller.signal,
+    });
+    const assertion = expect(request).rejects.toMatchObject({ code: 'cancelled' });
+    await started;
+    controller.abort();
+    await assertion;
+  });
+
   it('follows a bounded redirect chain to the Location URL', async () => {
     const fetchImpl: FetchLike = jest.fn(async (url: string) => {
       if (url === 'https://cloud.example.com/.well-known/carddav/') {

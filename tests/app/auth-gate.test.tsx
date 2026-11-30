@@ -10,6 +10,7 @@ jest.mock('react-native', () => {
 
 jest.mock('expo-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <>{children}</>,
+  usePathname: () => '/',
 }));
 
 const mockUseAuth = jest.fn();
