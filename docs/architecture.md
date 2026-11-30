@@ -315,8 +315,11 @@ escaped summary.
 
 `src/services/caldav/tasks.ts` keeps each VTODO body paired with its own
 ETag, whether returned in one REPORT or by the compatibility GET path.
-Only direct children of the selected collection are accepted. Reads and
-writes use the discovered privileges; the server is still authoritative.
+Only direct children of the selected collection are accepted. DAV task
+URLs normalize the hex case of percent escapes before comparison so
+accented slugs work across discovery, inventory, and multiget. Path
+separators are not decoded as part of that normalization. Reads and writes
+use the discovered privileges; the server is still authoritative.
 
 Creation sends `If-None-Match: *`; updates and deletes require a strong
 ETag and send `If-Match`. A `412` is a conflict and is never retried
