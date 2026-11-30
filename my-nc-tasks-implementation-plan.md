@@ -244,6 +244,7 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
   - **First slice (#67):** batch full task downloads and reuse saved bodies with matching strong ETags; replace snapshots only after complete refreshes.
   - **Startup refresh (#60):** warm readable task lists while the overview remains usable. Foreground only, with task navigation taking priority. Sync tokens remain separate.
 - **PR 3.4 — Mutation queue and conflict resolution:** queued offline changes, conditional writes, no silent overwrites, deterministic conflict tests and recovery.
+  - **First slice (#77):** persist and replay basic task edits using their original strong ETags. App wiring, conflict resolution, and offline create/delete remain separate.
 - **PR 3.5 — Local notification scheduling:** Expo Notifications, permissions, add/update/cancel/reschedule reminders, airplane mode, restart reconciliation. Distinguish due dates from actual reminder/`VALARM` semantics; document timezone and iOS limits.
 - **PR 3.6 — Offline and resilience testing:** airplane-mode and reconnect tests, process restart, conflict and failure injection. Real-device results documented.
 

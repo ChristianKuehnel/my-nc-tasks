@@ -463,6 +463,22 @@ work on return to the overview, and stops on sign-out. Open lists keep their
 existing cache-first foreground refresh, which does not wait for the queue.
 This is not iOS background execution, periodic sync, or sync-token mode.
 
+### Durable task edit queue (Phase 3.4, #77)
+
+The queue stores basic task edits by server/account in SQLite, independent
+of the read cache. Each entry contains the exact edited VTODO and the
+strong ETag of the original body. Only one edit per task can be pending.
+Replay verifies the list is still writable, then sends the original
+`If-Match` in insertion order. Only a confirmed write removes its entry.
+A conflict or unconfirmed write stops replay and leaves the pending
+payload intact; replay never substitutes a newer ETag or retries
+unconditionally. A crash between a server write and local acknowledgement
+can surface as a conflict on a later replay.
+
+No screen or automatic sync uses the queue yet. Cached rows remain
+read-only, and no offline create, delete or conflict resolution UI is
+included.
+
 ## Data safety principles
 
 - iCalendar `VTODO` data round-trips must preserve UIDs, unknown properties,

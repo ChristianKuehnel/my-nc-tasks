@@ -261,15 +261,45 @@ export async function updateTask(
   change: BasicTaskChange,
   deps: MutationDeps = {},
 ): Promise<void> {
+  await putPreparedTaskEdit(credentials, calendar, prepareTaskEdit(calendar, task, change), deps);
+}
+
+export interface PreparedTaskEdit {
+  taskUrl: string;
+  baseEtag: string;
+  payload: string;
+}
+
+/** Capture the edited resource and its original revision as a single operation. */
+export function prepareTaskEdit(
+  calendar: CalDAVCalendar,
+  task: DavTask,
+  change: BasicTaskChange,
+): PreparedTaskEdit {
+  requireAccess(calendar, true);
+  return {
+    taskUrl: taskUrl(calendar, task.url),
+    baseEtag: strongEtag(task.etag),
+    payload: editBasicTask(task.resource.serialize(), change),
+  };
+}
+
+/** Replay the exact payload without fetching or substituting a newer revision. */
+export async function putPreparedTaskEdit(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  edit: PreparedTaskEdit,
+  deps: MutationDeps = {},
+): Promise<void> {
   requireAccess(calendar, true);
   const { status } = await webdavRequest({
     ...deps,
     credentials,
     method: 'PUT',
-    url: taskUrl(calendar, task.url),
-    headers: { 'If-Match': strongEtag(task.etag) },
+    url: taskUrl(calendar, edit.taskUrl),
+    headers: { 'If-Match': strongEtag(edit.baseEtag) },
     contentType: 'text/calendar; charset=utf-8',
-    body: editBasicTask(task.resource.serialize(), change),
+    body: edit.payload,
   });
   requireMutationStatus(status);
 }
