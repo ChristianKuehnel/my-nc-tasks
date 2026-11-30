@@ -1,0 +1,197 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { discoverCalendars } from '@/services/caldav/discovery';
+import type { CalDAVCalendar } from '@/services/caldav/types';
+import { parseVTodoResource } from '@/services/caldav/vtodo';
+import { migrateStorage } from '@/services/storage/schema';
+import { createTaskEditQueue } from '@/services/storage/task-edit-queue';
+import { createTaskEditReplayer } from '@/services/sync/replay-task-edits';
+
+jest.mock('@/services/caldav/discovery', () => ({ discoverCalendars: jest.fn() }));
+
+const account = { serverUrl: 'https://example.test', loginName: 'one', appPassword: 'mock' };
+const other = { ...account, loginName: 'two' };
+const calendar: CalDAVCalendar = {
+  url: `${account.serverUrl}/tasks/`,
+  displayName: 'Tasks',
+  isOwned: true,
+  isSharedWithMe: false,
+  canRead: true,
+  canWrite: true,
+  isTaskList: true,
+  ownerUrl: null,
+  components: ['VTODO'],
+  sharedAddresses: [],
+};
+const source =
+  'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:fixture\r\nSUMMARY:Old\r\nX-CUSTOM:preserve\r\nEND:VTODO\r\nEND:VCALENDAR\r\n';
+const task = {
+  url: `${calendar.url}first.ics`,
+  etag: '"original"',
+  resource: parseVTodoResource(source),
+};
+const second = { ...task, url: `${calendar.url}second.ics` };
+const change = { summary: 'Updated' };
+const discover = jest.mocked(discoverCalendars);
+
+function adapter(sqlite: DatabaseSync) {
+  return {
+    async execAsync(sql: string) {
+      sqlite.exec(sql);
+    },
+    async getFirstAsync<T>(sql: string, ...params: (string | number)[]) {
+      return (sqlite.prepare(sql).get(...params) as T | undefined) ?? null;
+    },
+    async runAsync(sql: string, ...params: (string | number)[]) {
+      return { changes: Number(sqlite.prepare(sql).run(...params).changes) };
+    },
+  };
+}
+
+let dir: string;
+let sqlite: DatabaseSync;
+let queue: ReturnType<typeof createTaskEditQueue>;
+
+async function open() {
+  sqlite = new DatabaseSync(join(dir, 'tasks.db'));
+  const db = adapter(sqlite);
+  await migrateStorage(db);
+  queue = createTaskEditQueue(async () => db);
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'task-edit-queue-'));
+  await open();
+  discover.mockReset().mockResolvedValue({
+    calendars: [calendar],
+    principalUrl: `${account.serverUrl}/principal/`,
+    homeSetUrl: `${account.serverUrl}/home/`,
+    davRootUrl: `${account.serverUrl}/dav/`,
+    capabilities: { sharing: false },
+  });
+});
+
+afterEach(() => {
+  sqlite.close();
+  rmSync(dir, { recursive: true });
+});
+
+it('persists exact payloads across reopening and isolates accounts even for the same URL', async () => {
+  await queue.enqueue(account, calendar, task, change);
+  await queue.enqueue(other, calendar, task, { summary: 'Other account' });
+  sqlite.close();
+  await open();
+  const edit = await queue.first(account);
+  expect(edit).toMatchObject({
+    listUrl: calendar.url,
+    taskUrl: task.url,
+    baseEtag: task.etag,
+    payload: source.replace('SUMMARY:Old', 'SUMMARY:Updated'),
+  });
+  expect((await queue.first(other))?.payload).toContain('SUMMARY:Other account');
+  await expect(queue.acknowledge(other, edit!.id)).rejects.toThrow('Could not acknowledge');
+  expect(await queue.first(account)).toEqual(edit);
+});
+
+it('refuses weak revisions, read-only lists, foreign origins and duplicate pending edits', async () => {
+  await expect(
+    queue.enqueue(account, calendar, { ...task, etag: null }, change),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  await expect(
+    queue.enqueue(account, calendar, { ...task, etag: 'W/"weak"' }, change),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  await expect(
+    queue.enqueue(account, { ...calendar, canWrite: false }, task, change),
+  ).rejects.toMatchObject({ code: 'forbidden' });
+  await expect(
+    queue.enqueue({ ...account, serverUrl: 'https://other.test' }, calendar, task, change),
+  ).rejects.toMatchObject({ code: 'bad_request' });
+  expect(await queue.first(account)).toBeNull();
+  const results = await Promise.allSettled([
+    queue.enqueue(account, calendar, task, change),
+    queue.enqueue(account, calendar, task, change),
+  ]);
+  expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+});
+
+it('replays FIFO, acknowledges only confirmed writes, and stops at a conflict', async () => {
+  await queue.enqueue(account, calendar, task, change);
+  await queue.enqueue(account, calendar, second, change);
+  await queue.enqueue(account, calendar, { ...task, url: `${calendar.url}third.ics` }, change);
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 412 }));
+  const replay = createTaskEditReplayer(queue, { fetchImpl });
+  await expect(replay(account)).resolves.toMatchObject({ status: 'conflict', applied: 1 });
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([task.url, second.url]);
+  expect(fetchImpl).toHaveBeenNthCalledWith(
+    1,
+    task.url,
+    expect.objectContaining({
+      method: 'PUT',
+      headers: expect.objectContaining({ 'If-Match': task.etag }),
+      body: source.replace('SUMMARY:Old', 'SUMMARY:Updated'),
+    }),
+  );
+  expect(await queue.first(account)).toMatchObject({ taskUrl: second.url, baseEtag: task.etag });
+  expect(sqlite.prepare('SELECT count(*) AS count FROM pending_operations').get()).toMatchObject({
+    count: 2,
+  });
+});
+
+it('retains edits when discovery fails or the list is no longer writable', async () => {
+  await queue.enqueue(account, calendar, task, change);
+  const before = await queue.first(account);
+  const fetchImpl = jest.fn();
+  const replay = createTaskEditReplayer(queue, { fetchImpl });
+  discover.mockRejectedValueOnce(new Error('Offline'));
+  await expect(replay(account)).resolves.toMatchObject({ status: 'failed', applied: 0 });
+  const original = await discover(account);
+  discover.mockResolvedValueOnce({ ...original, calendars: [{ ...calendar, canWrite: false }] });
+  await expect(replay(account)).resolves.toMatchObject({ status: 'failed', applied: 0 });
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(await queue.first(account)).toEqual(before);
+});
+
+it('does not overlap replay for an account or discard a write with no confirmed response', async () => {
+  await queue.enqueue(account, calendar, task, change);
+  let fail!: (error: Error) => void;
+  let started!: () => void;
+  const requestStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const fetchImpl = jest.fn().mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+        started();
+      }),
+  );
+  const replay = createTaskEditReplayer(queue, { fetchImpl });
+  const pending = replay(account);
+  await expect(replay(account)).rejects.toThrow('already running');
+  // Resolve the transport only after it has received the request.
+  await requestStarted;
+  fail(new Error('Connection lost'));
+  await expect(pending).resolves.toMatchObject({ status: 'failed', applied: 0 });
+  expect(await queue.first(account)).toMatchObject({ baseEtag: task.etag });
+  fetchImpl.mockResolvedValueOnce(new Response(null, { status: 412 }));
+  await expect(replay(account)).resolves.toMatchObject({ status: 'conflict', applied: 0 });
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+
+it('drains confirmed edits without touching another account’s queue', async () => {
+  await queue.enqueue(account, calendar, task, change);
+  await queue.enqueue(other, calendar, task, change);
+  const fetchImpl = jest.fn().mockResolvedValueOnce(new Response(null, { status: 204 }));
+  const replay = createTaskEditReplayer(queue, { fetchImpl });
+  await expect(replay(account)).resolves.toEqual({ status: 'complete', applied: 1 });
+  await expect(replay(account)).resolves.toEqual({ status: 'complete', applied: 0 });
+  expect(await queue.first(account)).toBeNull();
+  expect(await queue.first(other)).not.toBeNull();
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(discover).toHaveBeenCalledTimes(1);
+});

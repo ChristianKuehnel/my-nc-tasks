@@ -365,6 +365,13 @@ appears and editing is available once the refresh finishes.
    closing Expo Go and open the previously unopened disposable list. Its
    task should be visible and read-only.
 
+### Queued edits (Phase 3.4, #77)
+
+`pnpm exec jest tests/services/storage/task-edit-queue.test.ts --runInBand`
+exercises queue persistence across reopening a real SQLite database and
+conditional replay against mocked DAV responses. The queue is not wired
+to the app UI or a live integration test; offline editing is not enabled.
+
 ## Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main`
