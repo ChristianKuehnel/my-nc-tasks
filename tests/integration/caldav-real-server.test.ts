@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 
 import { createCalendar } from '@/services/caldav/collections';
 import { discoverCalendars } from '@/services/caldav/discovery';
-import { webdavRequest } from '@/services/caldav/http';
+import { webdavRequest, type FetchLike } from '@/services/caldav/http';
 import { renameCalendar, deleteCalendar } from '@/services/caldav/mutations';
+import { listTasks, readTask } from '@/services/caldav/tasks';
 import { parseMultistatus } from '@/services/caldav/xml';
 import { normalizeServerUrl } from '@/services/nextcloud/server-url';
 import { nodeFetch } from './node-fetch';
@@ -15,6 +16,7 @@ const {
   NC_TEST_CREATE,
   NC_TEST_READ_ONLY_SHARE_SLUG,
   NC_TEST_TRASHED_LIST_SLUG,
+  NC_TEST_TASK_DOWNLOADS,
 } = process.env;
 const credentials =
   NC_TEST_URL && NC_TEST_USER && NC_TEST_PASSWORD
@@ -44,6 +46,61 @@ const deps = { fetchImpl: nodeFetch };
     expect(result.homeSetUrl).toMatch(/\/$/);
     expect(result.calendars.some((calendar) => calendar.isOwned && calendar.canRead)).toBe(true);
   });
+
+  (NC_TEST_TASK_DOWNLOADS === '1' ? it : it.skip)(
+    'batches task downloads and reuses revisions (read-only)',
+    async () => {
+      if (!credentials) return;
+      const { calendars } = await discoverCalendars(credentials, deps);
+      const requests: string[] = [];
+      const fetchImpl: FetchLike = (url, init) => {
+        const body = typeof init?.body === 'string' ? init.body : '';
+        requests.push(
+          init?.method !== 'REPORT'
+            ? (init?.method ?? 'GET')
+            : body.includes('calendar-multiget')
+              ? 'multiget'
+              : body.includes('calendar-data')
+                ? 'full query'
+                : 'inventory',
+        );
+        return nodeFetch(url, init);
+      };
+      for (const calendar of calendars.filter((list) => list.isTaskList && list.canRead)) {
+        requests.length = 0;
+        const cold = await listTasks(credentials, calendar, { fetchImpl });
+        if (cold.length === 0) continue;
+        expect(requests).toEqual(['full query']);
+        expect(cold.every(({ etag }) => etag?.startsWith('"'))).toBe(true);
+        const original = await readTask(credentials, calendar, cold[0].url, deps);
+        expect(original.etag === cold[0].etag).toBe(true);
+        const normalize = (body: string) => body.replace(/\r\n/g, '\n');
+        expect(
+          normalize(original.resource.serialize()) === normalize(cold[0].resource.serialize()),
+        ).toBe(true);
+        const saved = cold.map((task) => ({ ...task, etag: null, syncRevision: task.etag }));
+        requests.length = 0;
+        const warm = await listTasks(credentials, calendar, { fetchImpl }, saved);
+        expect(warm.length).toBe(cold.length);
+        expect(requests).toEqual(['inventory']);
+        expect(warm.every((task) => saved.some((item) => item.resource === task.resource))).toBe(
+          true,
+        );
+        requests.length = 0;
+        saved[0].syncRevision = null;
+        const missing = await listTasks(credentials, calendar, { fetchImpl }, saved);
+        expect(missing.length).toBe(cold.length);
+        expect(requests).toEqual(['inventory', 'multiget']);
+        const downloaded = missing.find(({ url }) => url === cold[0].url);
+        expect(downloaded?.resource.serialize() === cold[0].resource.serialize()).toBe(true);
+        console.info(
+          `Live task reads (${cold.length} tasks): cold 1 REPORT; unchanged 1 inventory, 0 bodies; one uncached body 2 REPORTs.`,
+        );
+        return;
+      }
+      throw new Error('The dedicated test account needs a populated readable task list.');
+    },
+  );
 
   function checkDiscoveryFixtures(shareSlug: string, trashSlug: string) {
     it('discovers an active read-only share without including a trashed task list', async () => {

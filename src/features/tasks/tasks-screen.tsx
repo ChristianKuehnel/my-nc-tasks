@@ -25,6 +25,7 @@ import {
   type FetchLike,
 } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
+import type { SavedTask } from '@/services/caldav/tasks';
 import { readCache } from '@/services/storage/read-cache';
 import { CalDAVError } from '@/services/caldav/http';
 import { TaskButton, TaskField } from './task-controls';
@@ -182,32 +183,31 @@ export function TasksScreen({
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(!selected);
   const pending = useRef(false);
-  const load = useCallback(async () => {
-    const items = await listTasks(session, calendar, options);
-    void readCache.writeTasks(session, calendar.url, items);
-    return items;
-  }, [session, calendar, options]);
+  const accept = useCallback(
+    (items: DavTask[]) => {
+      setTasks(items);
+      setStale(false);
+      void readCache.writeTasks(session, calendar.url, items);
+    },
+    [session, calendar.url],
+  );
   const message = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
 
   useEffect(() => {
     if (selected) return;
     let active = true;
-    let fresh = false;
     const cached = calendar.canRead
       ? readCache.readTasks(session, calendar.url).then((snapshot) => {
-          if (active && !fresh && snapshot !== null) setTasks(snapshot);
+          if (active && snapshot !== null) setTasks(snapshot);
+          return snapshot;
         })
-      : Promise.resolve();
-    load()
+      : Promise.resolve(null);
+    cached
+      .then((snapshot) => (active ? listTasks(session, calendar, options, snapshot) : null))
       .then((items) => {
-        if (active) {
-          fresh = true;
-          setTasks(items);
-          setStale(false);
-        }
+        if (active && items !== null) accept(items);
       })
-      .catch(async (err: unknown) => {
-        await cached;
+      .catch((err: unknown) => {
         if (active) {
           if (isAccessError(err)) setTasks(null);
           setError(message(err));
@@ -219,7 +219,7 @@ export function TasksScreen({
     return () => {
       active = false;
     };
-  }, [load, selected, session, calendar.url, calendar.canRead]);
+  }, [accept, calendar, options, selected, session]);
 
   const back = () => {
     if (pending.current) return;
@@ -242,8 +242,18 @@ export function TasksScreen({
         onEditorRefresh?.();
         onBack();
       } else {
-        setTasks(await load());
-        setStale(false);
+        setStale(true);
+        const previous: SavedTask[] | null =
+          tasks?.map((item) => ({
+            ...item,
+            syncRevision:
+              item.etag ??
+              ('syncRevision' in item && typeof item.syncRevision === 'string'
+                ? item.syncRevision
+                : null),
+            etag: null,
+          })) ?? null;
+        accept(await listTasks(session, calendar, options, previous));
       }
     } catch (err) {
       setStale(true);
@@ -285,7 +295,7 @@ export function TasksScreen({
         name={name}
         busy={busy && !stale}
         completed={entry.completed}
-        onOpen={() => onOpenTask?.(item)}
+        onOpen={() => onOpenTask?.(stale && item.etag !== null ? { ...item, etag: null } : item)}
         due={entry.due?.value}
         onToggle={
           basic

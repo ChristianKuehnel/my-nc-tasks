@@ -22,7 +22,11 @@ export type CalDAVErrorCode =
 export class CalDAVError extends Error {
   readonly code: CalDAVErrorCode;
 
-  constructor(code: CalDAVErrorCode, message: string) {
+  constructor(
+    code: CalDAVErrorCode,
+    message: string,
+    readonly status?: number,
+  ) {
     super(message);
     this.name = 'CalDAVError';
     this.code = code;
@@ -68,20 +72,29 @@ interface WebDAVRequestResult {
 function mapHttpError(status: number): CalDAVError {
   switch (status) {
     case 400:
-      return new CalDAVError('bad_request', 'The server rejected the request (HTTP 400).');
+      return new CalDAVError('bad_request', 'The server rejected the request (HTTP 400).', status);
     case 401:
-      return new CalDAVError('unauthorized', 'The server rejected the credentials (HTTP 401).');
+      return new CalDAVError(
+        'unauthorized',
+        'The server rejected the credentials (HTTP 401).',
+        status,
+      );
     case 403:
-      return new CalDAVError('forbidden', 'The server refused access (HTTP 403).');
+      return new CalDAVError('forbidden', 'The server refused access (HTTP 403).', status);
     case 404:
-      return new CalDAVError('not_found', 'The requested resource does not exist (HTTP 404).');
+      return new CalDAVError(
+        'not_found',
+        'The requested resource does not exist (HTTP 404).',
+        status,
+      );
     case 412:
       return new CalDAVError(
         'conflict',
         'The task already exists or has changed. Refresh and try again.',
+        status,
       );
     default:
-      return new CalDAVError('server_error', `Server responded with HTTP ${status}.`);
+      return new CalDAVError('server_error', `Server responded with HTTP ${status}.`, status);
   }
 }
 

@@ -62,6 +62,7 @@ it('shows saved tasks while a request is pending and keeps them read-only on fai
     />,
   );
   const open = await screen.findByRole('button', { name: 'Open Buy milk' });
+  expect(service.listTasks).toHaveBeenCalledWith(session, calendar, undefined, [cached]);
   await fireEvent.press(open);
   expect(onOpenTask).toHaveBeenCalledWith(cached);
   expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
@@ -69,6 +70,38 @@ it('shows saved tasks while a request is pending and keeps them read-only on fai
   expect(await screen.findByRole('alert')).toHaveTextContent('No connection');
   expect(open).toBeOnTheScreen();
   expect(readCache.writeTasks).not.toHaveBeenCalled();
+});
+
+it('preserves the last successful snapshot when a manual refresh fails', async () => {
+  let failRequest!: (error: Error) => void;
+  jest
+    .mocked(service.listTasks)
+    .mockResolvedValueOnce([item])
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failRequest = reject;
+      }),
+    );
+  const onOpenTask = jest.fn();
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={calendar}
+      onBack={jest.fn()}
+      onOpenTask={onOpenTask}
+    />,
+  );
+  const open = await screen.findByRole('button', { name: 'Open Buy milk' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh tasks' }));
+  expect(service.listTasks).toHaveBeenLastCalledWith(session, calendar, undefined, [
+    { ...item, etag: null, syncRevision: item.etag },
+  ]);
+  await fireEvent.press(open);
+  expect(onOpenTask).toHaveBeenCalledWith({ ...item, etag: null });
+  failRequest(new Error('The server returned an incomplete task report.'));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/incomplete task report/);
+  expect(open).toBeOnTheScreen();
+  expect(readCache.writeTasks).toHaveBeenCalledTimes(1);
 });
 
 it('adds a task and reloads the list', async () => {
