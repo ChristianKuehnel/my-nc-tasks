@@ -23,14 +23,18 @@ import {
   type CalDAVCalendar,
   type DavTask,
   type FetchLike,
+  type TaskMetadataChange,
 } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
 import type { SavedTask } from '@/services/caldav/tasks';
 import { readCache } from '@/services/storage/read-cache';
 import { CalDAVError } from '@/services/caldav/http';
+import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
+import { replayTaskEdits } from '@/services/sync/replay-task-edits';
 import { TaskButton, TaskField } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
+import { PendingTaskEdits } from './pending-task-edits';
 
 function TaskRow({
   name,
@@ -183,6 +187,8 @@ export function TasksScreen({
   const [busy, setBusy] = useState(!selected);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(!selected);
+  const [edits, setEdits] = useState<QueuedTaskEdit[] | null>(null);
+  const [queueMessage, setQueueMessage] = useState<string | null>(null);
   const pending = useRef(false);
   const accept = useCallback(
     (items: DavTask[]) => {
@@ -193,6 +199,21 @@ export function TasksScreen({
     [session, calendar.url],
   );
   const message = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
+
+  useEffect(() => {
+    let active = true;
+    taskEditQueue.list(session).then(
+      (items) => {
+        if (active) setEdits(items);
+      },
+      () => {
+        if (active) setQueueMessage('Could not open saved edits on this device.');
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [session]);
 
   useEffect(() => {
     if (selected) return;
@@ -227,8 +248,13 @@ export function TasksScreen({
     onBack();
   };
 
-  async function run(write?: () => Promise<unknown>, afterWrite?: () => void) {
-    if (pending.current || busy || (write && (stale || !calendar.canWrite))) return;
+  async function run(write?: () => Promise<unknown>, afterWrite?: () => void, local = false) {
+    if (
+      pending.current ||
+      busy ||
+      (write && !local && (stale || !calendar.canWrite || edits === null))
+    )
+      return;
     pending.current = true;
     setBusy(true);
     setError(null);
@@ -236,7 +262,7 @@ export function TasksScreen({
     try {
       if (write) {
         await write();
-        saved = true;
+        saved = !local;
         afterWrite?.();
       }
       if (selected) {
@@ -267,6 +293,75 @@ export function TasksScreen({
   }
 
   const canWrite = calendar.canWrite && !stale;
+  const selectedEdit = selected && edits?.find(({ taskUrl }) => taskUrl === selected.url);
+  const selectedRevision = selected && comparisonRevision(selected);
+  const onlineEdit = !!selected?.etag && canWrite;
+  const eligible =
+    edits !== null &&
+    !selectedEdit &&
+    !!selectedRevision &&
+    (onlineEdit ||
+      (selected?.etag === null && (calendar.canWrite || calendar.cachedCanWrite === true)));
+
+  async function saveEdit(change: TaskMetadataChange) {
+    if (!selected || !selectedRevision || !eligible) return;
+    const enqueue = () =>
+      taskEditQueue.enqueue(
+        session,
+        { ...calendar, canWrite: calendar.canWrite || calendar.cachedCanWrite === true },
+        { ...selected, etag: selectedRevision },
+        change,
+      );
+    await run(
+      async () => {
+        if (onlineEdit) {
+          try {
+            await updateTask(session, calendar, selected, change, options);
+            return;
+          } catch (err) {
+            if (!(err instanceof CalDAVError && ['network', 'timeout'].includes(err.code)))
+              throw err;
+          }
+        }
+        await enqueue();
+      },
+      undefined,
+      !onlineEdit,
+    );
+  }
+
+  async function syncEdits() {
+    setQueueMessage(null);
+    await run(
+      async () => {
+        const result = await replayTaskEdits(session);
+        setEdits(await taskEditQueue.list(session));
+        if (result.status === 'failed') {
+          setQueueMessage(
+            'Could not finish syncing. Unsynced edits are still saved on this device.',
+          );
+        }
+      },
+      undefined,
+      true,
+    );
+  }
+
+  async function discardEdit(id: number) {
+    if (pending.current || busy) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await taskEditQueue.discardConflict(session, id);
+      setEdits(await taskEditQueue.list(session));
+    } catch {
+      setQueueMessage('Could not discard the local edit.');
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
   const add = () => {
     const summary = title.trim();
     if (summary)
@@ -275,7 +370,7 @@ export function TasksScreen({
         () => setTitle(''),
       );
   };
-  const disabled = busy || !canWrite;
+  const disabled = busy || !canWrite || edits === null;
   const openRows: ReactElement[] = [];
   const completedRows: ReactElement[] = [];
   for (const item of tasks ?? []) {
@@ -286,6 +381,8 @@ export function TasksScreen({
     const recurrence = readTaskRecurrence(item.resource.serialize());
     const basic =
       canWrite &&
+      edits !== null &&
+      !edits.some(({ taskUrl }) => taskUrl === item.url) &&
       !!item.etag &&
       !item.etag.startsWith('W/') &&
       (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
@@ -296,7 +393,10 @@ export function TasksScreen({
         name={name}
         busy={busy && !stale}
         completed={entry.completed}
-        onOpen={() => onOpenTask?.(stale && item.etag !== null ? { ...item, etag: null } : item)}
+        onOpen={() => {
+          const saved: SavedTask = { ...item, etag: null, syncRevision: comparisonRevision(item) };
+          onOpenTask?.(stale || calendar.cachedCanWrite ? saved : item);
+        }}
         due={entry.due?.value}
         onToggle={
           basic
@@ -360,9 +460,15 @@ export function TasksScreen({
               <Text style={{ color: busy ? colors.muted : colors.action, fontSize: 24 }}>↻</Text>
             </Pressable>
           </View>
-          {!calendar.canWrite && <Text style={{ color: colors.muted }}>Read-only list</Text>}
+          {!calendar.canWrite && (
+            <Text style={{ color: colors.muted }}>
+              {calendar.cachedCanWrite
+                ? 'Saved list · edits sync when you choose'
+                : 'Read-only list'}
+            </Text>
+          )}
           {!selected && stale && tasks !== null && (
-            <Text style={{ color: colors.muted }}>Showing saved tasks · read-only</Text>
+            <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
           )}
           {error && (
             <Text accessibilityRole="alert" style={{ color: colors.error }}>
@@ -374,16 +480,36 @@ export function TasksScreen({
               Working…
             </Text>
           )}
+          {queueMessage && (
+            <Text accessibilityRole="alert" style={{ color: colors.error }}>
+              {queueMessage}
+            </Text>
+          )}
+          {selectedEdit && (
+            <Text style={{ color: selectedEdit.conflicted ? colors.error : colors.muted }}>
+              {selectedEdit.conflicted
+                ? 'This task has a conflicting local edit.'
+                : 'This task has a pending local edit.'}{' '}
+              See Pending edits in the task list.
+            </Text>
+          )}
+          {!selected && edits && (
+            <PendingTaskEdits
+              edits={edits}
+              busy={busy || !calendar.canRead}
+              onSync={() => void syncEdits()}
+              onDiscard={(id) => void discardEdit(id)}
+            />
+          )}
           {selected ? (
             <TaskEditor
               key={selected.url}
               task={selected}
-              writable={canWrite && !!selected.etag && !selected.etag.startsWith('W/')}
+              writable={eligible}
+              offline={!onlineEdit}
               busy={busy}
               onClose={back}
-              onSave={(change) =>
-                void run(() => updateTask(session, calendar, selected, change, options))
-              }
+              onSave={(change) => void saveEdit(change)}
               onRepeat={(rule) =>
                 void run(() => updateTaskRecurrence(session, calendar, selected, rule, options))
               }
@@ -429,6 +555,13 @@ export function TasksScreen({
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
+}
+
+function comparisonRevision(task: DavTask): string | null {
+  const revision = task.etag ?? ('syncRevision' in task ? task.syncRevision : null);
+  return typeof revision === 'string' && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(revision)
+    ? revision
+    : null;
 }
 
 function isAccessError(error: unknown): boolean {

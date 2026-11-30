@@ -25,6 +25,8 @@ export interface DAVResponse {
 
 /** A discovered calendar with ownership and permission state. */
 export interface CalDAVCalendar {
+  /** Historical write permission, usable only to prepare a queued edit. */
+  cachedCanWrite?: boolean;
   /** Absolute URL of the calendar. */
   url: string;
   /** Human-readable name (falls back to the last URL segment). */

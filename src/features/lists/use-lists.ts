@@ -175,7 +175,13 @@ export function useLists(
     let fresh = false;
     const cached = readCache.readLists({ serverUrl, loginName }).then((snapshot) => {
       if (active && !fresh && snapshot !== null) {
-        setCalendars(snapshot.map((calendar) => ({ ...calendar, canWrite: false })));
+        setCalendars(
+          snapshot.map((calendar) => ({
+            ...calendar,
+            cachedCanWrite: calendar.canWrite,
+            canWrite: false,
+          })),
+        );
         setIsCached(true);
         setStatus('ready');
       }

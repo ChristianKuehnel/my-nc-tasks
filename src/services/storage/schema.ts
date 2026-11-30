@@ -72,6 +72,7 @@ const migrations = [
     PRIMARY KEY (server_url, login_name, scope)
   );
   `,
+  `ALTER TABLE pending_operations ADD COLUMN conflicted INTEGER NOT NULL DEFAULT 0 CHECK (conflicted IN (0, 1));`,
 ] as const;
 
 export const STORAGE_SCHEMA_VERSION = migrations.length;

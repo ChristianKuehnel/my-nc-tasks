@@ -3,6 +3,13 @@ import { TasksScreen } from '@/features/tasks/tasks-screen';
 import * as service from '@/services/caldav';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
 import { readCache } from '@/services/storage/read-cache';
+import { taskEditQueue } from '@/services/storage/task-edit-queue';
+import { replayTaskEdits } from '@/services/sync/replay-task-edits';
+
+jest.mock('@/services/storage/task-edit-queue', () => ({
+  taskEditQueue: { list: jest.fn(), enqueue: jest.fn(), discardConflict: jest.fn() },
+}));
+jest.mock('@/services/sync/replay-task-edits', () => ({ replayTaskEdits: jest.fn() }));
 
 jest.mock('@/services/storage/read-cache', () => ({
   readCache: { readTasks: jest.fn(), writeTasks: jest.fn() },
@@ -41,6 +48,56 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(readCache.readTasks).mockResolvedValue(null);
   jest.mocked(service.listTasks).mockResolvedValue([item]);
+  jest.mocked(taskEditQueue.list).mockResolvedValue([]);
+});
+
+it('queues a cached edit with its original revision without attempting a server write', async () => {
+  const onBack = jest.fn();
+  const cached = { ...item, etag: null, syncRevision: item.etag };
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={{ ...calendar, canWrite: false, cachedCanWrite: true }}
+      task={cached}
+      onBack={onBack}
+    />,
+  );
+  await fireEvent.changeText(await screen.findByLabelText('Title'), 'Buy oat milk');
+  expect(screen.queryByRole('button', { name: 'Repeat options' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Save offline' }));
+  expect(taskEditQueue.enqueue).toHaveBeenCalledWith(
+    session,
+    expect.objectContaining({ canWrite: true }),
+    expect.objectContaining({ etag: item.etag }),
+    { summary: 'Buy oat milk' },
+  );
+  expect(service.updateTask).not.toHaveBeenCalled();
+  expect(onBack).toHaveBeenCalled();
+});
+
+it('shows pending edits and retains the local payload when sync detects a conflict', async () => {
+  const edit = {
+    id: 1,
+    listUrl: calendar.url,
+    taskUrl: item.url,
+    baseEtag: item.etag,
+    conflicted: 0 as const,
+    payload: item.resource.serialize().replace('Buy milk', 'Buy oat milk'),
+  };
+  jest
+    .mocked(taskEditQueue.list)
+    .mockResolvedValueOnce([edit])
+    .mockResolvedValueOnce([{ ...edit, conflicted: 1 }]);
+  jest
+    .mocked(replayTaskEdits)
+    .mockResolvedValue({ status: 'conflict', applied: 0, pendingId: edit.id, error: new Error() });
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(await screen.findByText('Buy oat milk')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  expect(await screen.findByText(/Conflict ·/)).toBeOnTheScreen();
+  expect(screen.getByText('Buy oat milk')).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Sync pending edits' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Discard local edit' })).toBeOnTheScreen();
 });
 
 it('shows saved tasks while a request is pending and keeps them read-only on failure', async () => {
@@ -64,7 +121,7 @@ it('shows saved tasks while a request is pending and keeps them read-only on fai
   const open = await screen.findByRole('button', { name: 'Open Buy milk' });
   expect(service.listTasks).toHaveBeenCalledWith(session, calendar, undefined, [cached]);
   await fireEvent.press(open);
-  expect(onOpenTask).toHaveBeenCalledWith(cached);
+  expect(onOpenTask).toHaveBeenCalledWith({ ...cached, syncRevision: null });
   expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
   failRequest(new Error('No connection'));
   expect(await screen.findByRole('alert')).toHaveTextContent('No connection');
@@ -97,7 +154,7 @@ it('preserves the last successful snapshot when a manual refresh fails', async (
     { ...item, etag: null, syncRevision: item.etag },
   ]);
   await fireEvent.press(open);
-  expect(onOpenTask).toHaveBeenCalledWith({ ...item, etag: null });
+  expect(onOpenTask).toHaveBeenCalledWith({ ...item, etag: null, syncRevision: item.etag });
   failRequest(new Error('The server returned an incomplete task report.'));
   expect(await screen.findByRole('alert')).toHaveTextContent(/incomplete task report/);
   expect(open).toBeOnTheScreen();

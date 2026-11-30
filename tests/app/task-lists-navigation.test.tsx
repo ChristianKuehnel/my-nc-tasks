@@ -9,6 +9,10 @@ import RootLayout from '@/app/_layout';
 import { listTasks } from '@/services/caldav';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
 
+jest.mock('@/services/storage/task-edit-queue', () => ({
+  taskEditQueue: { list: async () => [] },
+}));
+
 jest.mock('@/services/caldav', () => ({
   ...jest.requireActual('@/services/caldav'),
   listTasks: jest.fn(),

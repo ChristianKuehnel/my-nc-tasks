@@ -7,15 +7,22 @@ type Account = Pick<CalDAVCredentials, 'serverUrl' | 'loginName'>;
 type Bind = string | number;
 interface QueueDatabase {
   getFirstAsync<T>(sql: string, ...params: Bind[]): Promise<T | null>;
+  getAllAsync<T>(sql: string, ...params: Bind[]): Promise<T[]>;
   runAsync(sql: string, ...params: Bind[]): Promise<{ changes: number }>;
 }
 
 export interface QueuedTaskEdit extends PreparedTaskEdit {
   id: number;
   listUrl: string;
+  conflicted: 0 | 1;
 }
 
 const KIND = 'basic-task-edit';
+const SELECT = `SELECT p.id, p.list_url AS listUrl, p.task_url AS taskUrl, p.base_etag AS baseEtag,
+                        p.payload, p.conflicted
+                FROM pending_operations p JOIN accounts a ON a.id = p.account_id
+                WHERE a.server_url = ? AND a.login_name = ? AND p.kind = ?
+                ORDER BY p.id`;
 
 export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
   return {
@@ -67,10 +74,7 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
       const row = await (
         await open()
       ).getFirstAsync<QueuedTaskEdit>(
-        `SELECT p.id, p.list_url AS listUrl, p.task_url AS taskUrl, p.base_etag AS baseEtag, p.payload
-         FROM pending_operations p JOIN accounts a ON a.id = p.account_id
-         WHERE a.server_url = ? AND a.login_name = ? AND p.kind = ?
-         ORDER BY p.id LIMIT 1`,
+        `${SELECT} LIMIT 1`,
         account.serverUrl,
         account.loginName,
         KIND,
@@ -79,6 +83,44 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
         throw new Error('A queued task edit is missing its revision or payload.');
       }
       return row;
+    },
+
+    async list(account: Account): Promise<QueuedTaskEdit[]> {
+      return (await open()).getAllAsync<QueuedTaskEdit>(
+        SELECT,
+        account.serverUrl,
+        account.loginName,
+        KIND,
+      );
+    },
+
+    async markConflict(account: Account, id: number): Promise<void> {
+      const result = await (
+        await open()
+      ).runAsync(
+        `UPDATE pending_operations SET conflicted = 1 WHERE id = ? AND kind = ? AND account_id IN (
+           SELECT id FROM accounts WHERE server_url = ? AND login_name = ?
+         )`,
+        id,
+        KIND,
+        account.serverUrl,
+        account.loginName,
+      );
+      if (result.changes !== 1) throw new Error('Could not record the queued task conflict.');
+    },
+
+    async discardConflict(account: Account, id: number): Promise<void> {
+      await (
+        await open()
+      ).runAsync(
+        `DELETE FROM pending_operations WHERE id = ? AND kind = ? AND conflicted = 1 AND account_id IN (
+           SELECT id FROM accounts WHERE server_url = ? AND login_name = ?
+         )`,
+        id,
+        KIND,
+        account.serverUrl,
+        account.loginName,
+      );
     },
 
     async acknowledge(account: Account, id: number): Promise<void> {

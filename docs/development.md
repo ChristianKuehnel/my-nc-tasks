@@ -369,8 +369,13 @@ appears and editing is available once the refresh finishes.
 
 `pnpm exec jest tests/services/storage/task-edit-queue.test.ts --runInBand`
 exercises queue persistence across reopening a real SQLite database and
-conditional replay against mocked DAV responses. The queue is not wired
-to the app UI or a live integration test; offline editing is not enabled.
+conditional replay against mocked DAV responses. To verify on iPhone,
+load a writable disposable task while online, then enable airplane mode
+without closing Expo Go. Reopen the list, edit the cached task title, and
+tap **Save offline**. Check **Pending edits** for the local title.
+Reconnect and use **Sync pending edits**. To verify a conflict, repeat
+but first change the same task in Nextcloud web before syncing. Confirm
+that the local edit remains visible and the server version is unchanged.
 
 ## Continuous integration
 
