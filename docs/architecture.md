@@ -424,10 +424,10 @@ in SecureStore.
 An account-scoped snapshot table holds the last successful readable list
 overview and task resources from lists opened online. List discovery races
 the cache read; task loading reads the cache first to pick the appropriate
-REPORT. Saved task rows have no write ETag. Cached lists are
-read-only, and explicit authorization failures hide saved data. Storage
-failure falls back to network loading. Cached reads do not provide offline
-edits or persistent smart views.
+REPORT. Saved task rows have no write ETag, and cached list permissions
+cannot authorize direct server writes. Explicit authorization failures
+hide saved server data. Storage failure falls back to network loading.
+Smart views do not persist their own snapshots.
 
 ### Batched task refresh (Phase 3.3, #67)
 
@@ -475,9 +475,15 @@ payload intact; replay never substitutes a newer ETag or retries
 unconditionally. A crash between a server write and local acknowledgement
 can surface as a conflict on a later replay.
 
-No screen or automatic sync uses the queue yet. Cached rows remain
-read-only, and no offline create, delete or conflict resolution UI is
-included.
+Basic editor fields can be saved to the queue when a cached task has a
+strong original revision and the last known list permission allowed
+editing. A network/timeout failure during an online edit can also queue
+the edit. The task list shows an account-wide Pending edits section,
+separate from server rows, with an explicit sync action. Conflicts are
+durable, block FIFO replay, and preserve the local values for review.
+Discarding a conflict requires confirmation and never changes Nextcloud.
+Offline create, delete, completion, recurrence changes, and automatic
+sync are not included.
 
 ## Data safety principles
 

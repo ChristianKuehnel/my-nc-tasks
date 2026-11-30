@@ -44,6 +44,9 @@ function adapter(sqlite: DatabaseSync) {
     async getFirstAsync<T>(sql: string, ...params: (string | number)[]) {
       return (sqlite.prepare(sql).get(...params) as T | undefined) ?? null;
     },
+    async getAllAsync<T>(sql: string, ...params: (string | number)[]) {
+      return sqlite.prepare(sql).all(...params) as T[];
+    },
     async runAsync(sql: string, ...params: (string | number)[]) {
       return { changes: Number(sqlite.prepare(sql).run(...params).changes) };
     },
@@ -151,9 +154,31 @@ it('retains edits when discovery fails or the list is no longer writable', async
   await expect(replay(account)).resolves.toMatchObject({ status: 'failed', applied: 0 });
   const original = await discover(account);
   discover.mockResolvedValueOnce({ ...original, calendars: [{ ...calendar, canWrite: false }] });
-  await expect(replay(account)).resolves.toMatchObject({ status: 'failed', applied: 0 });
+  await expect(replay(account)).resolves.toMatchObject({ status: 'conflict', applied: 0 });
   expect(fetchImpl).not.toHaveBeenCalled();
-  expect(await queue.first(account)).toEqual(before);
+  expect(await queue.first(account)).toEqual({ ...before, conflicted: 1 });
+});
+
+it('keeps conflicts across reopening, does not retry them, and scopes discard to the account', async () => {
+  await queue.enqueue(account, calendar, task, change);
+  await queue.enqueue(account, calendar, second, change);
+  const fetchImpl = jest.fn().mockResolvedValueOnce(new Response(null, { status: 412 }));
+  await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject({
+    status: 'conflict',
+  });
+  sqlite.close();
+  await open();
+  const [conflict, waiting] = await queue.list(account);
+  expect(conflict.conflicted).toBe(1);
+  await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject({
+    status: 'conflict',
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  await queue.discardConflict(other, conflict.id);
+  await queue.discardConflict(account, waiting.id);
+  expect(await queue.list(account)).toEqual([conflict, waiting]);
+  await queue.discardConflict(account, conflict.id);
+  expect(await queue.list(account)).toEqual([waiting]);
 });
 
 it('does not overlap replay for an account or discard a write with no confirmed response', async () => {

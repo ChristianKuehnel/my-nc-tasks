@@ -11,7 +11,7 @@ type ReplayResult =
 
 /** Explicit replay only. Share one replayer across callers to prevent overlap. */
 export function createTaskEditReplayer(
-  queue: Pick<typeof taskEditQueue, 'first' | 'acknowledge'>,
+  queue: Pick<typeof taskEditQueue, 'first' | 'acknowledge' | 'markConflict'>,
   deps: MutationDeps = {},
 ) {
   const running = new Set<string>();
@@ -25,6 +25,13 @@ export function createTaskEditReplayer(
     try {
       let edit = await queue.first(credentials);
       if (!edit) return { status: 'complete', applied };
+      const blocked = (pendingId: number): ReplayResult => ({
+        status: 'conflict',
+        applied,
+        pendingId,
+        error: new Error('A queued edit has a conflict.'),
+      });
+      if (edit.conflicted) return blocked(edit.id);
 
       let calendars: Awaited<ReturnType<typeof discoverCalendars>>['calendars'];
       try {
@@ -34,6 +41,7 @@ export function createTaskEditReplayer(
       }
       const byUrl = new Map(calendars.map((calendar) => [calendar.url, calendar]));
       while (edit) {
+        if (edit.conflicted) return blocked(edit.id);
         try {
           const calendar = byUrl.get(edit.listUrl);
           if (!calendar)
@@ -41,7 +49,9 @@ export function createTaskEditReplayer(
           await putPreparedTaskEdit(credentials, calendar, edit, deps);
         } catch (error) {
           const conflict =
-            error instanceof CalDAVError && ['conflict', 'not_found'].includes(error.code);
+            error instanceof CalDAVError &&
+            ['conflict', 'not_found', 'forbidden'].includes(error.code);
+          if (conflict) await queue.markConflict(credentials, edit.id);
           return { status: conflict ? 'conflict' : 'failed', applied, pendingId: edit.id, error };
         }
         // If this fails after PUT, the next replay still uses the original

@@ -26,6 +26,7 @@ const frequencies = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'] as const;
 export function TaskEditor({
   task,
   writable,
+  offline = false,
   busy,
   onClose,
   onSave,
@@ -33,6 +34,7 @@ export function TaskEditor({
 }: {
   task: DavTask;
   writable: boolean;
+  offline?: boolean;
   busy: boolean;
   onClose: () => void;
   onSave: (change: TaskMetadataChange) => void;
@@ -88,7 +90,7 @@ export function TaskEditor({
             local date-times.
           </Text>
           <TaskButton
-            label="Save task"
+            label={offline ? 'Save offline' : 'Save task'}
             disabled={busy || !summary.trim() || !dirty}
             onPress={() => onSave(change)}
           />
@@ -100,50 +102,55 @@ export function TaskEditor({
               ? 'Read-only task'
               : recurrence.kind === 'unsupported'
                 ? 'Advanced recurrence · read-only'
-                : 'Recurring task · only its repeat rule can be edited'}
+                : offline
+                  ? 'Recurring task · read-only offline'
+                  : 'Recurring task · only its repeat rule can be edited'}
           </Text>
           {!!entry.notes && <Text style={{ color: colors.text }}>{entry.notes}</Text>}
           {entry.start && <Text style={{ color: colors.text }}>Start: {entry.start.value}</Text>}
           {entry.due && <Text style={{ color: colors.text }}>Due: {entry.due.value}</Text>}
         </>
       )}
-      {writable && !dirty && (recurrence.kind === 'simple' || recurrence.kind === 'none') && (
-        <>
-          <TaskButton
-            label={showRepeat ? 'Hide repeat options' : 'Repeat options'}
-            disabled={busy}
-            onPress={() => setShowRepeat(!showRepeat)}
-          />
-          {showRepeat && (
-            <>
-              <Text style={{ color: colors.text }}>Repeat: {frequency ?? 'None'}</Text>
-              {frequencies.map((value) => (
+      {writable &&
+        !offline &&
+        !dirty &&
+        (recurrence.kind === 'simple' || recurrence.kind === 'none') && (
+          <>
+            <TaskButton
+              label={showRepeat ? 'Hide repeat options' : 'Repeat options'}
+              disabled={busy}
+              onPress={() => setShowRepeat(!showRepeat)}
+            />
+            {showRepeat && (
+              <>
+                <Text style={{ color: colors.text }}>Repeat: {frequency ?? 'None'}</Text>
+                {frequencies.map((value) => (
+                  <TaskButton
+                    key={value}
+                    label={value.toLowerCase()}
+                    disabled={busy}
+                    onPress={() => setFrequency(value)}
+                  />
+                ))}
                 <TaskButton
-                  key={value}
-                  label={value.toLowerCase()}
+                  label="Do not repeat"
                   disabled={busy}
-                  onPress={() => setFrequency(value)}
+                  onPress={() => setFrequency(null)}
                 />
-              ))}
-              <TaskButton
-                label="Do not repeat"
-                disabled={busy}
-                onPress={() => setFrequency(null)}
-              />
-              {frequency && (
-                <TaskField label="Repeat interval" value={interval} onChangeText={setInterval} />
-              )}
-              <TaskButton
-                label="Save repeat rule"
-                disabled={busy}
-                onPress={() =>
-                  onRepeat(frequency ? { frequency, interval: Number(interval) } : null)
-                }
-              />
-            </>
-          )}
-        </>
-      )}
+                {frequency && (
+                  <TaskField label="Repeat interval" value={interval} onChangeText={setInterval} />
+                )}
+                <TaskButton
+                  label="Save repeat rule"
+                  disabled={busy}
+                  onPress={() =>
+                    onRepeat(frequency ? { frequency, interval: Number(interval) } : null)
+                  }
+                />
+              </>
+            )}
+          </>
+        )}
       <TaskButton label="Close task" disabled={busy} onPress={onClose} />
     </View>
   );
