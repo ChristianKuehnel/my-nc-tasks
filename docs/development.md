@@ -335,8 +335,8 @@ should remain readable, with write actions disabled. Reconnect, retry the
 list overview, and reopen the list to verify that current server results
 and write actions return. A fully offline cold start requires a standalone
 build with its bundle included.
-Lists never opened online do not yet have cached tasks. Smart views,
-cross-list prefetch, and offline edits are not included in this check.
+Lists without a successful download do not have cached tasks. Smart views
+and offline edits are not included in this check.
 
 ### Phase 3.3: compare first load and refresh on iPhone
 
@@ -346,6 +346,17 @@ refresh a previously loaded list, such as Personal or Einkaufsliste, and
 check that rows stay visible throughout. On a disposable list, change one
 task from Nextcloud web, refresh on iPhone, and verify that the change
 appears and editing is available once the refresh finishes.
+
+### Foreground startup refresh on iPhone (#60)
+
+1. Create a disposable task list with one task in Nextcloud web. Do not
+   open the new list on the phone yet.
+2. Relaunch the app online in Expo Go. Open **Task lists** right away and
+   check that it shows without waiting for other lists to download. Open an
+   existing list right away, then return to the overview.
+3. Leave the overview open online briefly. Enable airplane mode without
+   closing Expo Go and open the previously unopened disposable list. Its
+   task should be visible and read-only.
 
 ## Continuous integration
 

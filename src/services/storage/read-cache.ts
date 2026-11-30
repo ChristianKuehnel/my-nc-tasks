@@ -25,11 +25,16 @@ export function createReadCache(open: () => Promise<CacheDatabase>) {
     }
   }
 
-  async function write(account: Account, scope: string, value: unknown): Promise<void> {
+  async function write(
+    account: Account,
+    scope: string,
+    value: unknown,
+    signal?: AbortSignal,
+  ): Promise<void> {
     try {
-      await (
-        await open()
-      ).runAsync(
+      const db = await open();
+      if (signal?.aborted) return;
+      await db.runAsync(
         `INSERT INTO read_snapshots (server_url, login_name, scope, payload) VALUES (?, ?, ?, ?)
          ON CONFLICT (server_url, login_name, scope) DO UPDATE SET payload = excluded.payload`,
         account.serverUrl,
@@ -63,7 +68,7 @@ export function createReadCache(open: () => Promise<CacheDatabase>) {
         return null;
       }
     },
-    writeTasks: (account: Account, listUrl: string, tasks: DavTask[]) =>
+    writeTasks: (account: Account, listUrl: string, tasks: DavTask[], signal?: AbortSignal) =>
       write(
         account,
         `tasks:${listUrl}`,
@@ -72,6 +77,7 @@ export function createReadCache(open: () => Promise<CacheDatabase>) {
           source: resource.serialize(),
           revision: etag,
         })),
+        signal,
       ),
   };
 }

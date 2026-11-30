@@ -23,6 +23,7 @@ export interface DavTask {
 
 /** A saved body with a comparison-only revision, never a write precondition. */
 export type SavedTask = DavTask & { etag: null; syncRevision?: string | null };
+type TaskReadDeps = MutationDeps & { signal?: AbortSignal };
 
 const NS = 'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"';
 const PROPERTIES = '<D:prop><D:getetag/><C:calendar-data/></D:prop>';
@@ -86,7 +87,7 @@ export async function readTask(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
   href: string,
-  deps: MutationDeps = {},
+  deps: TaskReadDeps = {},
 ): Promise<DavTask> {
   requireAccess(calendar);
   const url = taskUrl(calendar, href);
@@ -120,7 +121,7 @@ function changedDuringRefresh(): never {
 export async function listTasks(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
-  deps: MutationDeps = {},
+  deps: TaskReadDeps = {},
   previous: readonly SavedTask[] | null = null,
 ): Promise<DavTask[]> {
   requireAccess(calendar);
