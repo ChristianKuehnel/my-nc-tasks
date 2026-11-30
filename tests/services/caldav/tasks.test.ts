@@ -153,6 +153,37 @@ describe('task hierarchy and moves', () => {
 });
 
 describe('task downloads', () => {
+  it.each([
+    ['https://another.example.test/tasks/private.ics', 'ORIGIN'],
+    ['/other/private.ics', 'LIST'],
+    [`${calendar.url}nested%2Fprivate.ics`, 'CHILD'],
+    [`${calendar.url}private%ZZ.ics`, 'ESCAPE'],
+    [`${calendar.url}private.ics?secret=value`, 'EXTRA'],
+  ])('reports a redacted validation code (%s)', async (href, reason) => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(multistatus(entry(href, '"one"', source)));
+    await expect(listTasks(credentials, calendar, { fetchImpl })).rejects.toMatchObject({
+      code: 'bad_request',
+      message: `Task URL must identify an item directly in this list. [DAV-FULL-${reason}]`,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('distinguishes invalid URLs in the inventory and multiget', async () => {
+    const unexpected = '/other/private.ics';
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(multistatus(entry(unexpected, '"one"')))
+      .mockResolvedValueOnce(multistatus(entry(url, '"one"')))
+      .mockResolvedValueOnce(multistatus(entry(unexpected, '"one"', source)));
+    await expect(listTasks(credentials, calendar, { fetchImpl }, [])).rejects.toThrow(
+      '[DAV-INDEX-LIST]',
+    );
+    await expect(listTasks(credentials, calendar, { fetchImpl }, [])).rejects.toThrow(
+      '[DAV-BATCH-LIST]',
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
   it('loads an accented list when discovery and REPORTs differ in percent-escape case', async () => {
     const accented = { ...calendar, url: `${credentials.serverUrl}/calendars/user/testm%C3%BCll/` };
     const href = '/calendars/user/testm%c3%bcll/t%C3%a4sk.ics';
