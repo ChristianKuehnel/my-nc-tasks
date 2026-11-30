@@ -100,7 +100,7 @@ it('shows pending edits and retains the local payload when sync detects a confli
   expect(screen.getByRole('button', { name: 'Discard local edit' })).toBeOnTheScreen();
 });
 
-it('shows saved tasks while a request is pending and keeps them read-only on failure', async () => {
+it('shows saved tasks while refreshing and uses a warning if Nextcloud is unreachable', async () => {
   const cached = { ...item, etag: null };
   jest.mocked(readCache.readTasks).mockResolvedValue([cached]);
   let failRequest!: (error: Error) => void;
@@ -123,10 +123,55 @@ it('shows saved tasks while a request is pending and keeps them read-only on fai
   await fireEvent.press(open);
   expect(onOpenTask).toHaveBeenCalledWith({ ...cached, syncRevision: null });
   expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
-  failRequest(new Error('No connection'));
-  expect(await screen.findByRole('alert')).toHaveTextContent('No connection');
+  failRequest(new service.CalDAVError('network', 'Network error: fetch failed'));
+  const warning = await screen.findByText(
+    'Couldn’t reach Nextcloud. Showing saved tasks. Sync any pending edits when connected.',
+  );
+  expect(warning).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByText(/fetch failed/)).toBeNull();
   expect(open).toBeOnTheScreen();
   expect(readCache.writeTasks).not.toHaveBeenCalled();
+});
+
+it('explains a connection failure when there is no saved snapshot', async () => {
+  jest
+    .mocked(service.listTasks)
+    .mockRejectedValue(new service.CalDAVError('timeout', 'Raw timeout'));
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/there are no saved tasks/);
+  expect(screen.queryByText('Raw timeout')).toBeNull();
+});
+
+it('does not show two warnings when both syncing and refreshing fail offline', async () => {
+  const edit = {
+    id: 1,
+    listUrl: calendar.url,
+    taskUrl: item.url,
+    baseEtag: item.etag,
+    conflicted: 0 as const,
+    payload: item.resource.serialize(),
+  };
+  const offline = new service.CalDAVError('network', 'Network error: fetch failed');
+  jest.mocked(taskEditQueue.list).mockResolvedValue([edit]);
+  jest
+    .mocked(replayTaskEdits)
+    .mockResolvedValue({ status: 'failed', applied: 0, pendingId: edit.id, error: offline });
+  jest.mocked(readCache.readTasks).mockResolvedValue([{ ...item, etag: null }]);
+  jest.mocked(service.listTasks).mockRejectedValue(offline);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await screen.findByText(/Showing saved tasks\. Sync any pending edits/);
+  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  expect(replayTaskEdits).toHaveBeenCalledWith(session);
+  expect(await screen.findAllByText(/Couldn’t reach Nextcloud/)).toHaveLength(1);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Saved on this device · not synced')).toBeOnTheScreen();
+  jest.mocked(service.listTasks).mockResolvedValue([item]);
+  jest.mocked(replayTaskEdits).mockResolvedValue({ status: 'complete', applied: 1 });
+  jest.mocked(taskEditQueue.list).mockResolvedValue([]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  expect(screen.queryByText(/Couldn’t reach Nextcloud/)).toBeNull();
+  expect(screen.queryByText('Pending edits (1)')).toBeNull();
 });
 
 it('preserves the last successful snapshot when a manual refresh fails', async () => {

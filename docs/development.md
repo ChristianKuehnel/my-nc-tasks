@@ -373,6 +373,8 @@ conditional replay against mocked DAV responses. To verify on iPhone,
 load a writable disposable task while online, then enable airplane mode
 without closing Expo Go. Reopen the list, edit the cached task title, and
 tap **Save offline**. Check **Pending edits** for the local title.
+The list should show a non-blocking warning that Nextcloud could not
+be reached, not a raw network error. Pending edits should remain visible.
 Reconnect and use **Sync pending edits**. To verify a conflict, repeat
 but first change the same task in Nextcloud web before syncing. Confirm
 that the local edit remains visible and the server version is unchanged.
