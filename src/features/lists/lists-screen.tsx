@@ -518,9 +518,9 @@ function ListRow({
             />
           )}
           {onUnsubscribe !== undefined && (
-            <RowButton
-              label="Unsubscribe"
-              accessibilityLabel={`Unsubscribe from ${name}`}
+            <TaskIconButton
+              icon="unsubscribe"
+              label={`Unsubscribe from ${name}`}
               disabled={busy}
               onPress={onUnsubscribe}
             />
@@ -972,7 +972,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 8,
   },
   rowText: {
     flex: 1,
@@ -988,7 +988,7 @@ const styles = StyleSheet.create({
   },
   rowActions: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 2,
   },
   rowButton: {
     borderRadius: 8,

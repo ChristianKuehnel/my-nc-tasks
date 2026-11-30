@@ -375,8 +375,10 @@ authenticated session in memory. The list overview, tasks, and task
 editor have separate native stack entries so iOS back gestures reveal
 the correct previous screen. Task screens and the Trash view use an
 iOS-style back chevron. Task-list rows use the same outline icons as
-Nextcloud Tasks for rename, share, and move to Trash. The icon buttons
-retain accessible labels and 44-point touch targets. The task screen offers quick add, a
+Nextcloud Tasks for rename, share, and move to Trash, and a broken-link
+icon for unsubscribe. The icons sit close together to give list names
+more room, without shrinking the 44-point touch targets or removing
+accessible labels. The task screen offers quick add, a
 metadata editor, simple recurrence controls, and completion, reopening,
 and confirmed deletion for non-recurring tasks. Each task has a compact
 row with a completion circle and a tappable title. Open tasks appear
