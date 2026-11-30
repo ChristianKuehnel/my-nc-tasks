@@ -29,6 +29,7 @@ import type { SavedTask } from '@/services/caldav/tasks';
 import { readCache } from '@/services/storage/read-cache';
 import { CalDAVError } from '@/services/caldav/http';
 import { TaskButton, TaskField } from './task-controls';
+import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
 
 function TaskRow({
@@ -338,7 +339,8 @@ export function TasksScreen({
           contentContainerStyle={{ padding: 20, gap: 12 }}
           keyboardShouldPersistTaps="handled"
         >
-          <TaskButton
+          <TaskIconButton
+            icon="back"
             label={selected ? 'Back to tasks' : 'Back to lists'}
             disabled={busy && !stale}
             onPress={back}

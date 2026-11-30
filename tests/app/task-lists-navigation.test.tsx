@@ -79,9 +79,11 @@ it('puts each task view on the stack so Back reveals the correct previous screen
   expect(screen.getByRole('header', { name: 'Edit task' })).toBeOnTheScreen();
   expect(screen).toHavePathname('/task-editor');
 
-  await testRouter.back('/tasks');
+  await user.press(screen.getByRole('button', { name: 'Back to tasks' }));
+  expect(screen).toHavePathname('/tasks');
   expect(screen.getByRole('button', { name: 'Open Milk' })).toBeOnTheScreen();
-  await testRouter.back('/lists');
+  await user.press(screen.getByRole('button', { name: 'Back to lists' }));
+  expect(screen).toHavePathname('/lists');
   expect(screen.getByRole('header', { name: 'Task lists' })).toBeOnTheScreen();
   await testRouter.back('/');
   expect(screen.getByRole('header', { name: 'Connected' })).toBeOnTheScreen();

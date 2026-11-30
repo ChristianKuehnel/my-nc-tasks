@@ -17,6 +17,7 @@ import type { CalendarShare, SharePrincipal } from '@/services/caldav/sharing';
 import type { CalDAVCalendar } from '@/services/caldav/types';
 import type { AuthSession } from '@/services/nextcloud/types';
 import { smartViews, type SmartView } from '@/features/tasks/smart-views';
+import { TaskIconButton } from '@/features/tasks/task-icon-button';
 import { useLists, type UseListsResult } from './use-lists';
 
 interface ListsScreenProps {
@@ -158,17 +159,26 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
             )}
           </View>
         )}
-        {!lists.isCached && lists.trashSupported && (
-          <RowButton
-            label={showTrash ? 'Back to task lists' : 'Trash'}
-            accessibilityLabel={showTrash ? 'Back to task lists' : 'Open Trash'}
-            disabled={busy}
-            onPress={() => {
-              if (!showTrash) lists.refresh();
-              setShowTrash(!showTrash);
-            }}
-          />
-        )}
+        {!lists.isCached &&
+          lists.trashSupported &&
+          (showTrash ? (
+            <TaskIconButton
+              icon="back"
+              label="Back to task lists"
+              disabled={busy}
+              onPress={() => setShowTrash(false)}
+            />
+          ) : (
+            <RowButton
+              label="Trash"
+              accessibilityLabel="Open Trash"
+              disabled={busy}
+              onPress={() => {
+                lists.refresh();
+                setShowTrash(true);
+              }}
+            />
+          ))}
 
         {!lists.isCached && lists.trashSupported && showTrash ? (
           <Section title="Trash">
@@ -492,17 +502,17 @@ function ListRow({
       {hasActions && (
         <View style={styles.rowActions}>
           {onRename !== undefined && (
-            <RowButton
-              label="Rename"
-              accessibilityLabel={`Rename ${name}`}
+            <TaskIconButton
+              icon="rename"
+              label={`Rename ${name}`}
               disabled={busy}
               onPress={onRename}
             />
           )}
           {onShare !== undefined && (
-            <RowButton
-              label="Share"
-              accessibilityLabel={`Share ${name}`}
+            <TaskIconButton
+              icon="share"
+              label={`Share ${name}`}
               disabled={busy}
               onPress={onShare}
             />
@@ -525,9 +535,9 @@ function ListRow({
             />
           )}
           {onTrash && (
-            <RowButton
-              label="Move to Trash"
-              accessibilityLabel={`Move ${name} to Trash`}
+            <TaskIconButton
+              icon="trash"
+              label={`Move ${name} to Trash`}
               disabled={busy}
               onPress={onTrash}
             />

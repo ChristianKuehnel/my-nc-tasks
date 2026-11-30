@@ -5,6 +5,7 @@ import { useAuthColors } from '@/features/auth/use-auth-colors';
 import { discoverCalendars, listTasks } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
 import { TaskButton } from './task-controls';
+import { TaskIconButton } from './task-icon-button';
 import {
   selectSmartTasks,
   taskEntry,
@@ -72,7 +73,7 @@ export function SmartTasksScreen({
         keyExtractor={({ task }) => task.url}
         ListHeaderComponent={
           <View style={{ gap: 10 }}>
-            <TaskButton label="Back to lists" onPress={onBack} />
+            <TaskIconButton icon="back" label="Back to lists" onPress={onBack} />
             <Text
               accessibilityRole="header"
               style={{ color: colors.text, fontSize: 28, fontWeight: '700' }}
