@@ -482,8 +482,13 @@ the edit. The task list shows an account-wide Pending edits section,
 separate from server rows, with an explicit sync action. Conflicts are
 durable, block FIFO replay, and preserve the local values for review.
 Discarding a conflict requires confirmation and never changes Nextcloud.
-Offline create, delete, completion, recurrence changes, and automatic
-sync are not included.
+Offline creation in a previously loaded writable list adds the exact
+VTODO to the same queue with a stable task URL and no base ETag. Replay
+checks current permissions and uses `If-None-Match: *`, never replacing
+an existing resource. An ambiguous online create queues the same UID;
+if the original PUT succeeded, a conflict can appear on replay rather
+than creating a duplicate. Offline delete, completion, recurrence
+changes, and automatic sync are not included.
 
 ## Data safety principles
 

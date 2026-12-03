@@ -378,6 +378,10 @@ be reached, not a raw network error. Pending edits should remain visible.
 Reconnect and use **Sync pending edits**. To verify a conflict, repeat
 but first change the same task in Nextcloud web before syncing. Confirm
 that the local edit remains visible and the server version is unchanged.
+For offline creation, enter a title in the saved writable list and tap
+**Add task**. Confirm that it immediately appears under **Pending
+changes**, then reconnect and tap **Sync pending changes**. Verify that
+the new task appears once in the list and in Nextcloud.
 
 ## Continuous integration
 

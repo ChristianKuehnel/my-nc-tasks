@@ -1,7 +1,7 @@
 import { discoverCalendars } from '@/services/caldav/discovery';
 import { CalDAVError } from '@/services/caldav/http';
 import type { MutationDeps } from '@/services/caldav/mutations';
-import { putPreparedTaskEdit } from '@/services/caldav/tasks';
+import { putPreparedTaskCreation, putPreparedTaskEdit } from '@/services/caldav/tasks';
 import type { CalDAVCredentials } from '@/services/caldav/types';
 import { taskEditQueue } from '@/services/storage/task-edit-queue';
 
@@ -46,7 +46,15 @@ export function createTaskEditReplayer(
           const calendar = byUrl.get(edit.listUrl);
           if (!calendar)
             throw new CalDAVError('not_found', 'The queued edit’s list is unavailable.');
-          await putPreparedTaskEdit(credentials, calendar, edit, deps);
+          if (edit.baseEtag === null)
+            await putPreparedTaskCreation(credentials, calendar, edit, deps);
+          else
+            await putPreparedTaskEdit(
+              credentials,
+              calendar,
+              { ...edit, baseEtag: edit.baseEtag },
+              deps,
+            );
         } catch (error) {
           const conflict =
             error instanceof CalDAVError &&

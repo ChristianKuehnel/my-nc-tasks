@@ -47,7 +47,7 @@ function adapter(sqlite: DatabaseSync) {
     async getAllAsync<T>(sql: string, ...params: (string | number)[]) {
       return sqlite.prepare(sql).all(...params) as T[];
     },
-    async runAsync(sql: string, ...params: (string | number)[]) {
+    async runAsync(sql: string, ...params: (string | number | null)[]) {
       return { changes: Number(sqlite.prepare(sql).run(...params).changes) };
     },
   };
@@ -180,6 +180,38 @@ it('keeps conflicts across reopening, does not retry them, and scopes discard to
   await queue.discardConflict(account, conflict.id);
   expect(await queue.list(account)).toEqual([waiting]);
 });
+
+it.each([201, 412])(
+  'replays a durable creation without overwriting an existing task (HTTP %i)',
+  async (status) => {
+    await queue.enqueueCreation(
+      account,
+      calendar,
+      'new-task',
+      'New task',
+      new Date('2026-11-25T10:30:00Z'),
+    );
+    sqlite.close();
+    await open();
+    const creation = await queue.first(account);
+    expect(creation).toMatchObject({ taskUrl: `${calendar.url}new-task.ics`, baseEtag: null });
+    const fetchImpl = jest.fn().mockResolvedValueOnce(new Response(null, { status }));
+    await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject(
+      status === 201 ? { status: 'complete', applied: 1 } : { status: 'conflict', applied: 0 },
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      creation?.taskUrl,
+      expect.objectContaining({
+        method: 'PUT',
+        headers: expect.objectContaining({ 'If-None-Match': '*' }),
+        body: creation?.payload,
+      }),
+    );
+    if (status === 201) expect(await queue.first(account)).toBeNull();
+    else expect(await queue.first(account)).toEqual({ ...creation, conflicted: 1 });
+  },
+);
 
 it('does not overlap replay for an account or discard a write with no confirmed response', async () => {
   await queue.enqueue(account, calendar, task, change);

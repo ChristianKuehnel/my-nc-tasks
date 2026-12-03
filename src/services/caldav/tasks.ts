@@ -238,20 +238,41 @@ export async function createTask(
   at: Date,
   deps: MutationDeps = {},
 ): Promise<string> {
+  const task = prepareTaskCreation(calendar, uid, summary, at);
+  await putPreparedTaskCreation(credentials, calendar, task, deps);
+  return task.taskUrl;
+}
+
+export function prepareTaskCreation(
+  calendar: CalDAVCalendar,
+  uid: string,
+  summary: string,
+  at: Date,
+) {
   requireAccess(calendar, true);
-  // Caller supplies a unique UID; double encoding is not needed for the URL segment.
-  const url = taskUrl(calendar, `./${encodeURIComponent(uid)}.ics`);
+  return {
+    taskUrl: taskUrl(calendar, `./${encodeURIComponent(uid)}.ics`),
+    payload: createVTodoResource(uid, summary, at).serialize(),
+  };
+}
+
+export async function putPreparedTaskCreation(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  task: ReturnType<typeof prepareTaskCreation>,
+  deps: MutationDeps = {},
+): Promise<void> {
+  requireAccess(calendar, true);
   const { status } = await webdavRequest({
     ...deps,
     credentials,
     method: 'PUT',
-    url,
+    url: taskUrl(calendar, task.taskUrl),
     headers: { 'If-None-Match': '*' },
     contentType: 'text/calendar; charset=utf-8',
-    body: createVTodoResource(uid, summary, at).serialize(),
+    body: task.payload,
   });
   requireMutationStatus(status);
-  return url;
 }
 
 export async function updateTask(
