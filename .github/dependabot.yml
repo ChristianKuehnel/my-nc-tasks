@@ -4,6 +4,40 @@ updates:
     directory: '/'
     schedule:
       interval: weekly
+    ignore:
+      # Match the Node runtime major pinned in .node-version.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # These versions come from the Expo SDK compatibility matrix.
+      # Filter routine version updates, not security updates.
+      - dependency-name: 'react'
+        update-types:
+          [
+            'version-update:semver-major',
+            'version-update:semver-minor',
+            'version-update:semver-patch',
+          ]
+      - dependency-name: 'react-dom'
+        update-types:
+          [
+            'version-update:semver-major',
+            'version-update:semver-minor',
+            'version-update:semver-patch',
+          ]
+      - dependency-name: 'react-native'
+        update-types:
+          [
+            'version-update:semver-major',
+            'version-update:semver-minor',
+            'version-update:semver-patch',
+          ]
+      - dependency-name: 'jest-expo'
+        update-types:
+          [
+            'version-update:semver-major',
+            'version-update:semver-minor',
+            'version-update:semver-patch',
+          ]
     groups:
       # Keep the Expo SDK aligned as a single update to avoid partial bumps.
       expo:

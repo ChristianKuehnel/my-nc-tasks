@@ -405,6 +405,14 @@ runs the full online Doctor, so new upstream recommendations are visible
 without breaking an unchanged lockfile. Frozen installation, pnpm's minimum
 release age, and the dependency audit still apply.
 
+Dependabot does not propose routine standalone React, React DOM,
+React Native, or Jest Expo updates. Review these as part of an Expo SDK
+update and use `pnpm exec expo install --fix` to align the versions.
+Regular Node type updates stay on the runtime major in `.node-version`.
+Security updates and the audit remain enabled. When a bot PR predates
+a fix on `main`, ask for `@dependabot rebase` rather than rerunning the
+old commit's checks.
+
 For a transitive advisory, prefer a targeted lockfile update within the
 existing dependency ranges. For example, `pnpm update cross-spawn --depth
 20 --lockfile-only` addressed
