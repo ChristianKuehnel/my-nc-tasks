@@ -401,6 +401,13 @@ runs the full online Doctor, so new upstream recommendations are visible
 without breaking an unchanged lockfile. Frozen installation, pnpm's minimum
 release age, and the dependency audit still apply.
 
+For a transitive advisory, prefer a targeted lockfile update within the
+existing dependency ranges. For example, `pnpm update cross-spawn --depth
+20 --lockfile-only` addressed
+[GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+without changing the Expo SDK. Verify the result with
+`pnpm install --frozen-lockfile` and `pnpm audit --audit-level=high`.
+
 > **Scope note:** all CI checks run on Linux. They are **not** an iOS
 > native compile — they validate the JavaScript bundle, the Expo
 > configuration, and code quality. Native iOS builds are produced by EAS
