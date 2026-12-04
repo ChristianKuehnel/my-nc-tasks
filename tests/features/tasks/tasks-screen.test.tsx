@@ -7,7 +7,12 @@ import { taskEditQueue } from '@/services/storage/task-edit-queue';
 import { replayTaskEdits } from '@/services/sync/replay-task-edits';
 
 jest.mock('@/services/storage/task-edit-queue', () => ({
-  taskEditQueue: { list: jest.fn(), enqueue: jest.fn(), discardConflict: jest.fn() },
+  taskEditQueue: {
+    list: jest.fn(),
+    enqueue: jest.fn(),
+    enqueueCreation: jest.fn(),
+    discardConflict: jest.fn(),
+  },
 }));
 jest.mock('@/services/sync/replay-task-edits', () => ({ replayTaskEdits: jest.fn() }));
 
@@ -204,6 +209,48 @@ it('preserves the last successful snapshot when a manual refresh fails', async (
   expect(await screen.findByRole('alert')).toHaveTextContent(/incomplete task report/);
   expect(open).toBeOnTheScreen();
   expect(readCache.writeTasks).toHaveBeenCalledTimes(1);
+});
+
+it('adds a task offline and shows it in pending changes without a network write', async () => {
+  const cached = { ...item, etag: null };
+  const offline = new service.CalDAVError('network', 'No connection');
+  jest.mocked(readCache.readTasks).mockResolvedValue([cached]);
+  jest.mocked(service.listTasks).mockRejectedValue(offline);
+  jest
+    .mocked(taskEditQueue.list)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([
+      {
+        id: 1,
+        listUrl: calendar.url,
+        taskUrl: `${calendar.url}mock-uid.ics`,
+        baseEtag: null,
+        conflicted: 0,
+        payload: item.resource.serialize().replace('Buy milk', 'Buy tea'),
+      },
+    ]);
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={{ ...calendar, canWrite: false, cachedCanWrite: true }}
+      onBack={jest.fn()}
+    />,
+  );
+  await screen.findByText(/Showing saved tasks\. Sync any pending edits/);
+  await fireEvent.changeText(screen.getByLabelText('New task title'), 'Buy tea');
+  await fireEvent.press(screen.getByRole('button', { name: 'Add task' }));
+  expect(taskEditQueue.enqueueCreation).toHaveBeenCalledWith(
+    session,
+    expect.objectContaining({ canWrite: true }),
+    'mock-uid',
+    'Buy tea',
+    expect.any(Date),
+  );
+  expect(service.createTask).not.toHaveBeenCalled();
+  expect(service.listTasks).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText('Buy tea')).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Sync pending changes' })).toBeOnTheScreen();
+  expect(screen.getByLabelText('New task title')).toHaveProp('value', '');
 });
 
 it('adds a task and reloads the list', async () => {

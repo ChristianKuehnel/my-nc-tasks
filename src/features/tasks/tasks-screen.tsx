@@ -263,9 +263,10 @@ export function TasksScreen({
     let refreshing = false;
     try {
       if (write) {
-        await write();
-        saved = !local;
+        const queued = (await write()) === 'queued-locally';
+        saved = !local && !queued;
         afterWrite?.();
+        if (queued) return;
       }
       if (selected) {
         onEditorRefresh?.();
@@ -372,15 +373,51 @@ export function TasksScreen({
     }
   }
 
+  const canAddLocally =
+    tasks !== null &&
+    (calendar.canWrite || calendar.cachedCanWrite === true) &&
+    (notice?.kind === 'warning' || (!stale && calendar.cachedCanWrite === true));
   const add = () => {
     const summary = title.trim();
-    if (summary)
-      void run(
-        () => createTask(session, calendar, randomUUID(), summary, new Date(), options),
-        () => setTitle(''),
-      );
+    if (!summary || edits === null || (!canWrite && !canAddLocally)) return;
+    void run(
+      async () => {
+        const uid = randomUUID();
+        const at = new Date();
+        if (canWrite) {
+          try {
+            await createTask(session, calendar, uid, summary, at, options);
+            return;
+          } catch (error) {
+            if (!isConnectionError(error)) throw error;
+            setStale(true);
+            setNotice(taskFailure(error, true));
+          }
+        }
+        await taskEditQueue.enqueueCreation(
+          session,
+          { ...calendar, canWrite: true },
+          uid,
+          summary,
+          at,
+        );
+        setTitle('');
+        if (!canWrite && notice?.kind === 'warning') setNotice(notice);
+        try {
+          setEdits(await taskEditQueue.list(session));
+        } catch {
+          setQueueNotice({
+            kind: 'error',
+            text: 'Task saved on this device. Reopen this list to see pending changes.',
+          });
+        }
+        return 'queued-locally';
+      },
+      () => setTitle(''),
+      !canWrite,
+    );
   };
-  const disabled = busy || !canWrite || edits === null;
+  const addDisabled = busy || (!canWrite && !canAddLocally) || edits === null;
   const openRows: ReactElement[] = [];
   const completedRows: ReactElement[] = [];
   for (const item of tasks ?? []) {
@@ -521,10 +558,14 @@ export function TasksScreen({
             />
           ) : (
             <>
-              {calendar.canWrite && (
+              {(calendar.canWrite || calendar.cachedCanWrite) && (
                 <>
                   <TaskField label="New task title" value={title} onChangeText={setTitle} />
-                  <TaskButton label="Add task" disabled={disabled || !title.trim()} onPress={add} />
+                  <TaskButton
+                    label="Add task"
+                    disabled={addDisabled || !title.trim()}
+                    onPress={add}
+                  />
                 </>
               )}
               {tasks?.length === 0 && <Text style={{ color: colors.muted }}>No tasks yet.</Text>}

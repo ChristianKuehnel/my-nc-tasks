@@ -18,10 +18,11 @@ export function PendingTaskEdits({
   const colors = useAuthColors();
   if (edits.length === 0) return null;
   const blocked = edits[0].conflicted === 1;
+  const hasNewTasks = edits.some(({ baseEtag }) => baseEtag === null);
   return (
     <View style={{ gap: 8 }}>
       <Text accessibilityRole="header" style={{ color: colors.text, fontWeight: '600' }}>
-        Pending edits ({edits.length})
+        {hasNewTasks ? 'Pending changes' : 'Pending edits'} ({edits.length})
       </Text>
       {edits.map((edit) => {
         const entry = preview(edit);
@@ -30,8 +31,12 @@ export function PendingTaskEdits({
             <Text style={{ color: colors.text }}>{entry?.summary || 'Untitled task'}</Text>
             <Text style={{ color: edit.conflicted ? colors.error : colors.muted }}>
               {edit.conflicted
-                ? 'Conflict · The server task changed or is no longer writable. Your edit is still saved here.'
-                : 'Saved on this device · not synced'}
+                ? edit.baseEtag === null
+                  ? 'Conflict · Could not create this task without risking an overwrite. Your new task is still saved here.'
+                  : 'Conflict · The server task changed or is no longer writable. Your edit is still saved here.'
+                : edit.baseEtag === null
+                  ? 'New task · saved on this device · not synced'
+                  : 'Saved on this device · not synced'}
             </Text>
             {edit.conflicted === 1 && (
               <>
@@ -66,7 +71,11 @@ export function PendingTaskEdits({
           </View>
         );
       })}
-      <TaskButton label="Sync pending edits" disabled={busy || blocked} onPress={onSync} />
+      <TaskButton
+        label={hasNewTasks ? 'Sync pending changes' : 'Sync pending edits'}
+        disabled={busy || blocked}
+        onPress={onSync}
+      />
     </View>
   );
 }
