@@ -12,7 +12,8 @@ import {
   type SimpleTaskRecurrence,
   type VTodoResource,
 } from './vtodo';
-import { parseMultistatus } from './xml';
+import { parseTaskReport } from './task-report';
+import { escapeXmlText } from './xml';
 
 export interface DavTask {
   url: string;
@@ -20,8 +21,17 @@ export interface DavTask {
   resource: VTodoResource;
 }
 
-const TASK_QUERY = `<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
-  <D:prop><D:getetag/></D:prop>
+/** A saved body with a comparison-only revision, never a write precondition. */
+export type SavedTask = DavTask & { etag: null; syncRevision?: string | null };
+type TaskReadDeps = MutationDeps & { signal?: AbortSignal };
+
+const NS = 'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"';
+const PROPERTIES = '<D:prop><D:getetag/><C:calendar-data/></D:prop>';
+const BATCH_SIZE = 50;
+const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
+
+const taskQuery = (withData: boolean) => `<C:calendar-query ${NS}>
+  ${withData ? PROPERTIES : '<D:prop><D:getetag/></D:prop>'}
   <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter>
 </C:calendar-query>`;
 
@@ -34,33 +44,46 @@ function requireAccess(calendar: CalDAVCalendar, write = false): void {
   }
 }
 
-function taskUrl(calendar: CalDAVCalendar, href: string): string {
-  const parent = new URL(calendar.url);
-  const base = parent.pathname.replace(/\/?$/, '/');
+function taskUrl(calendar: CalDAVCalendar, href: string, stage = 'ITEM'): string {
+  const invalid = (reason: string) =>
+    new CalDAVError(
+      'bad_request',
+      `Task URL must identify an item directly in this list. [DAV-${stage}-${reason}]`,
+    );
+  // PROPFIND and REPORT can use different hex case for the same encoded
+  // path. Normalize escapes without decoding separators or changing slug case.
+  const normalize = (path: string) => path.replace(/%[0-9a-f]{2}/gi, (hex) => hex.toUpperCase());
+  let parent: URL;
+  let base: string;
+  let url: URL;
   try {
-    const url = new URL(href, new URL(base, parent));
-    const name = decodeURIComponent(url.pathname.slice(base.length));
-    if (
-      url.origin === parent.origin &&
-      url.pathname.startsWith(base) &&
-      name !== '' &&
-      name !== '.' &&
-      name !== '..' &&
-      !/[\\/]/.test(name) &&
-      !url.search &&
-      !url.hash &&
-      !url.username &&
-      !url.password
-    )
-      return url.href;
+    parent = new URL(calendar.url);
+    base = normalize(parent.pathname).replace(/\/?$/, '/');
+    url = new URL(href, new URL(base, parent));
   } catch {
-    // Unsafe or malformed href; never pass it to the authenticated client.
+    throw invalid('PARSE');
   }
-  throw new CalDAVError('bad_request', 'Task URL must identify an item directly in this list.');
+  if (url.origin !== parent.origin) throw invalid('ORIGIN');
+  if (url.search || url.hash || url.username || url.password) throw invalid('EXTRA');
+  const path = normalize(url.pathname);
+  if (!path.startsWith(base)) throw invalid('LIST');
+  let name: string;
+  try {
+    name = decodeURIComponent(path.slice(base.length));
+  } catch {
+    throw invalid('ESCAPE');
+  }
+  if (name === '' || name === '.' || name === '..' || /[\\/]/.test(name)) throw invalid('CHILD');
+  try {
+    url.pathname = path;
+    return url.href;
+  } catch {
+    throw invalid('NORMALIZE');
+  }
 }
 
 function strongEtag(etag: string | null): string {
-  if (etag && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag)) return etag;
+  if (etag && STRONG_ETAG.test(etag)) return etag;
   throw new CalDAVError('conflict', 'The server did not provide a strong task revision.');
 }
 
@@ -77,35 +100,134 @@ export async function readTask(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
   href: string,
-  deps: MutationDeps = {},
+  deps: TaskReadDeps = {},
 ): Promise<DavTask> {
   requireAccess(calendar);
   const url = taskUrl(calendar, href);
   const response = await webdavRequest({ ...deps, credentials, method: 'GET', url });
-  return { url, etag: response.headers.etag ?? null, resource: parseVTodoResource(response.body) };
+  if (response.status !== 200) throw new CalDAVError('server_error', 'Expected a full task body.');
+  return fromBody(url, response.headers.etag ?? null, response.body);
 }
 
-/** REPORT finds VTODO URLs; GET obtains each original body and its matching ETag. */
+function fromBody(url: string, etag: string | null, body: string): DavTask {
+  try {
+    return { url, etag, resource: parseVTodoResource(body) };
+  } catch {
+    // A parsing error may include task contents.
+    throw new CalDAVError('server_error', 'The server returned invalid task data.');
+  }
+}
+
+function canFallBack(error: unknown): boolean {
+  return (
+    error instanceof CalDAVError &&
+    error.status !== undefined &&
+    [400, 405, 413, 415, 501, 507].includes(error.status)
+  );
+}
+
+function changedDuringRefresh(): never {
+  throw new CalDAVError('conflict', 'The task list changed during refresh. Please retry.');
+}
+
+/** Load a complete snapshot. Never use an inventory ETag for a separately read body. */
 export async function listTasks(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
-  deps: MutationDeps = {},
+  deps: TaskReadDeps = {},
+  previous: readonly SavedTask[] | null = null,
 ): Promise<DavTask[]> {
   requireAccess(calendar);
-  const response = await webdavRequest({
-    ...deps,
-    credentials,
-    method: 'REPORT',
-    url: calendar.url,
-    depth: '1',
-    body: TASK_QUERY,
+
+  async function report(body: string, withData: boolean, depth: '0' | '1') {
+    const response = await webdavRequest({
+      ...deps,
+      credentials,
+      method: 'REPORT',
+      url: calendar.url,
+      depth,
+      body,
+    });
+    if (response.status !== 207 || response.headers['content-range'])
+      throw new CalDAVError('server_error', 'Expected a complete task multistatus.');
+    const seen = new Set<string>();
+    const stage = depth === '0' ? 'BATCH' : withData ? 'FULL' : 'INDEX';
+    return parseTaskReport(response.body, withData).map(({ href, ...entry }) => {
+      const url = taskUrl(calendar, href, stage);
+      if (seen.has(url)) throw new CalDAVError('server_error', 'Duplicate task in report.');
+      seen.add(url);
+      return { ...entry, url };
+    });
+  }
+
+  if (previous === null) {
+    try {
+      const full = await report(taskQuery(true), true, '1');
+      if (full.every(({ source }) => source !== null)) {
+        return full.map(({ url, etag, source }) => fromBody(url, etag, source!));
+      }
+      if (full.some(({ source }) => source !== null))
+        throw new CalDAVError('server_error', 'The full task report was incomplete.');
+    } catch (error) {
+      if (!canFallBack(error)) throw error;
+    }
+  }
+
+  const inventory = await report(taskQuery(false), false, '1');
+  const saved = new Map(previous?.map((item) => [item.url, item]));
+  const fresh = new Map<string, DavTask>();
+  const needed = inventory.filter(({ url, etag }) => {
+    const item = saved.get(url);
+    if (!item || !etag || !STRONG_ETAG.test(etag) || item.syncRevision !== etag) return true;
+    fresh.set(url, { url, etag, resource: item.resource });
+    return false;
   });
-  if (response.status !== 207)
-    throw new CalDAVError('server_error', 'Expected a task multistatus.');
-  const urls = new Set(parseMultistatus(response.body).map(({ href }) => taskUrl(calendar, href)));
-  const tasks: DavTask[] = [];
-  for (const url of urls) tasks.push(await readTask(credentials, calendar, url, deps));
-  return tasks;
+
+  let useGet = false;
+  for (let i = 0; i < needed.length; i += BATCH_SIZE) {
+    const batch = needed.slice(i, i + BATCH_SIZE);
+    const expected = new Map(batch.map(({ url, etag }) => [url, etag]));
+    if (!useGet) {
+      const hrefs = batch.map(
+        ({ url }) => `<D:href>${escapeXmlText(new URL(url).pathname)}</D:href>`,
+      );
+      const body = `<C:calendar-multiget ${NS}>${PROPERTIES}${hrefs.join('')}</C:calendar-multiget>`;
+      try {
+        const result = await report(body, true, '0');
+        if (result.length !== expected.size) changedDuringRefresh();
+        for (const { url, etag } of result) {
+          if (!expected.has(url) || (expected.get(url) != null && etag !== expected.get(url)))
+            changedDuringRefresh();
+        }
+        if (result.every(({ source }) => source !== null)) {
+          for (const { url, etag, source } of result) fresh.set(url, fromBody(url, etag, source!));
+          continue;
+        }
+        if (result.some(({ source }) => source !== null)) changedDuringRefresh();
+        useGet = true;
+      } catch (error) {
+        if (!canFallBack(error)) {
+          // The collection passed inventory. A multiget 404 does not prove
+          // that access to the collection itself was lost.
+          if (error instanceof CalDAVError && error.code === 'not_found') changedDuringRefresh();
+          throw error;
+        }
+        useGet = true;
+      }
+    }
+    for (const { url, etag } of batch) {
+      try {
+        const item = await readTask(credentials, calendar, url, deps);
+        if (etag && item.etag !== etag) changedDuringRefresh();
+        fresh.set(url, item);
+      } catch (error) {
+        if (error instanceof CalDAVError && ['not_found', 'forbidden'].includes(error.code))
+          changedDuringRefresh();
+        throw error;
+      }
+    }
+  }
+  return inventory.map(({ url }) => fresh.get(url)!);
 }
 
 export async function createTask(
@@ -116,20 +238,41 @@ export async function createTask(
   at: Date,
   deps: MutationDeps = {},
 ): Promise<string> {
+  const task = prepareTaskCreation(calendar, uid, summary, at);
+  await putPreparedTaskCreation(credentials, calendar, task, deps);
+  return task.taskUrl;
+}
+
+export function prepareTaskCreation(
+  calendar: CalDAVCalendar,
+  uid: string,
+  summary: string,
+  at: Date,
+) {
   requireAccess(calendar, true);
-  // Caller supplies a unique UID; double encoding is not needed for the URL segment.
-  const url = taskUrl(calendar, `./${encodeURIComponent(uid)}.ics`);
+  return {
+    taskUrl: taskUrl(calendar, `./${encodeURIComponent(uid)}.ics`),
+    payload: createVTodoResource(uid, summary, at).serialize(),
+  };
+}
+
+export async function putPreparedTaskCreation(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  task: ReturnType<typeof prepareTaskCreation>,
+  deps: MutationDeps = {},
+): Promise<void> {
+  requireAccess(calendar, true);
   const { status } = await webdavRequest({
     ...deps,
     credentials,
     method: 'PUT',
-    url,
+    url: taskUrl(calendar, task.taskUrl),
     headers: { 'If-None-Match': '*' },
     contentType: 'text/calendar; charset=utf-8',
-    body: createVTodoResource(uid, summary, at).serialize(),
+    body: task.payload,
   });
   requireMutationStatus(status);
-  return url;
 }
 
 export async function updateTask(
@@ -139,15 +282,45 @@ export async function updateTask(
   change: BasicTaskChange,
   deps: MutationDeps = {},
 ): Promise<void> {
+  await putPreparedTaskEdit(credentials, calendar, prepareTaskEdit(calendar, task, change), deps);
+}
+
+export interface PreparedTaskEdit {
+  taskUrl: string;
+  baseEtag: string;
+  payload: string;
+}
+
+/** Capture the edited resource and its original revision as a single operation. */
+export function prepareTaskEdit(
+  calendar: CalDAVCalendar,
+  task: DavTask,
+  change: BasicTaskChange,
+): PreparedTaskEdit {
+  requireAccess(calendar, true);
+  return {
+    taskUrl: taskUrl(calendar, task.url),
+    baseEtag: strongEtag(task.etag),
+    payload: editBasicTask(task.resource.serialize(), change),
+  };
+}
+
+/** Replay the exact payload without fetching or substituting a newer revision. */
+export async function putPreparedTaskEdit(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  edit: PreparedTaskEdit,
+  deps: MutationDeps = {},
+): Promise<void> {
   requireAccess(calendar, true);
   const { status } = await webdavRequest({
     ...deps,
     credentials,
     method: 'PUT',
-    url: taskUrl(calendar, task.url),
-    headers: { 'If-Match': strongEtag(task.etag) },
+    url: taskUrl(calendar, edit.taskUrl),
+    headers: { 'If-Match': strongEtag(edit.baseEtag) },
     contentType: 'text/calendar; charset=utf-8',
-    body: editBasicTask(task.resource.serialize(), change),
+    body: edit.payload,
   });
   requireMutationStatus(status);
 }

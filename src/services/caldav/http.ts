@@ -11,6 +11,7 @@ import type { CalDAVCredentials } from './types';
 
 export type CalDAVErrorCode =
   | 'network'
+  | 'cancelled'
   | 'timeout'
   | 'bad_request'
   | 'unauthorized'
@@ -22,7 +23,11 @@ export type CalDAVErrorCode =
 export class CalDAVError extends Error {
   readonly code: CalDAVErrorCode;
 
-  constructor(code: CalDAVErrorCode, message: string) {
+  constructor(
+    code: CalDAVErrorCode,
+    message: string,
+    readonly status?: number,
+  ) {
     super(message);
     this.name = 'CalDAVError';
     this.code = code;
@@ -52,6 +57,7 @@ interface WebDAVRequestOptions {
   headers?: Record<string, string>;
   fetchImpl?: FetchLike;
   timeoutMs?: number;
+  signal?: AbortSignal;
   /** Follow 3xx responses to the Location header (bounded). */
   followRedirects?: boolean;
 }
@@ -68,20 +74,29 @@ interface WebDAVRequestResult {
 function mapHttpError(status: number): CalDAVError {
   switch (status) {
     case 400:
-      return new CalDAVError('bad_request', 'The server rejected the request (HTTP 400).');
+      return new CalDAVError('bad_request', 'The server rejected the request (HTTP 400).', status);
     case 401:
-      return new CalDAVError('unauthorized', 'The server rejected the credentials (HTTP 401).');
+      return new CalDAVError(
+        'unauthorized',
+        'The server rejected the credentials (HTTP 401).',
+        status,
+      );
     case 403:
-      return new CalDAVError('forbidden', 'The server refused access (HTTP 403).');
+      return new CalDAVError('forbidden', 'The server refused access (HTTP 403).', status);
     case 404:
-      return new CalDAVError('not_found', 'The requested resource does not exist (HTTP 404).');
+      return new CalDAVError(
+        'not_found',
+        'The requested resource does not exist (HTTP 404).',
+        status,
+      );
     case 412:
       return new CalDAVError(
         'conflict',
         'The task already exists or has changed. Refresh and try again.',
+        status,
       );
     default:
-      return new CalDAVError('server_error', `Server responded with HTTP ${status}.`);
+      return new CalDAVError('server_error', `Server responded with HTTP ${status}.`, status);
   }
 }
 
@@ -90,19 +105,37 @@ async function fetchWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<Response> {
+  signal?: AbortSignal,
+  followRedirects = false,
+): Promise<{ response: Response; body: string }> {
+  checkCancelled(signal);
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    checkCancelled(signal);
+    const redirect = followRedirects && response.status >= 300 && response.status < 400;
+    const body = redirect ? '' : await response.text();
+    checkCancelled(signal);
+    if (controller.signal.aborted)
+      throw new CalDAVError('timeout', `Request timed out after ${timeoutMs} ms.`);
+    return { response, body };
   } catch (err) {
+    checkCancelled(signal);
     if (controller.signal.aborted) {
       throw new CalDAVError('timeout', `Request timed out after ${timeoutMs} ms.`);
     }
     throw new CalDAVError('network', describeNetworkError(err));
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
+}
+
+function checkCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new CalDAVError('cancelled', 'DAV request cancelled.');
 }
 
 /**
@@ -135,25 +168,19 @@ export async function webdavRequest(options: WebDAVRequestOptions): Promise<WebD
       headers['Content-Type'] = options.contentType ?? 'application/xml; charset=utf-8';
     }
 
-    let response: Response;
-    try {
-      response = await fetchWithTimeout(
-        fetchImpl,
-        url,
-        {
-          method: options.method,
-          redirect: 'manual',
-          headers,
-          body: options.body,
-        },
-        timeoutMs,
-      );
-    } catch (err) {
-      if (err instanceof CalDAVError) {
-        throw err;
-      }
-      throw new CalDAVError('network', describeNetworkError(err));
-    }
+    const { response, body } = await fetchWithTimeout(
+      fetchImpl,
+      url,
+      {
+        method: options.method,
+        redirect: 'manual',
+        headers,
+        body: options.body,
+      },
+      timeoutMs,
+      options.signal,
+      follow,
+    );
 
     if (response.status >= 300 && response.status < 400 && follow) {
       const location =
@@ -179,7 +206,6 @@ export async function webdavRequest(options: WebDAVRequestOptions): Promise<WebD
       continue;
     }
 
-    const body = await response.text();
     if (!response.ok) {
       throw mapHttpError(response.status);
     }

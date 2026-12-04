@@ -1,0 +1,651 @@
+import { randomUUID } from 'expo-crypto';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  PanResponder,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuthColors } from '@/features/auth/use-auth-colors';
+import {
+  createTask,
+  deleteTask,
+  listTasks,
+  readTaskRecurrence,
+  updateTask,
+  updateTaskRecurrence,
+  type CalDAVCalendar,
+  type DavTask,
+  type FetchLike,
+  type TaskMetadataChange,
+} from '@/services/caldav';
+import type { AuthSession } from '@/services/nextcloud/types';
+import type { SavedTask } from '@/services/caldav/tasks';
+import { readCache } from '@/services/storage/read-cache';
+import { CalDAVError } from '@/services/caldav/http';
+import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
+import { replayTaskEdits } from '@/services/sync/replay-task-edits';
+import { TaskButton, TaskField } from './task-controls';
+import { TaskIconButton } from './task-icon-button';
+import { TaskEditor } from './task-editor';
+import { PendingTaskEdits } from './pending-task-edits';
+
+function TaskRow({
+  name,
+  due,
+  busy,
+  completed,
+  onOpen,
+  onToggle,
+  onDelete,
+}: {
+  name: string;
+  due?: string;
+  busy: boolean;
+  completed: boolean;
+  onOpen: () => void;
+  onToggle?: () => void;
+  onDelete?: () => void;
+}) {
+  const colors = useAuthColors();
+  const [expanded, setExpanded] = useState(false);
+  const canDelete = !!onDelete;
+  const swipe = PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, { dx, dy }) =>
+      canDelete && !busy && Math.abs(dx) > 24 && Math.abs(dx) > 2 * Math.abs(dy),
+    onPanResponderRelease: (_, { dx }) => {
+      if (dx < -44) setExpanded(true);
+      if (dx > 44) setExpanded(false);
+    },
+  });
+  return (
+    <View {...swipe.panHandlers} style={[rowStyles.container, { borderTopColor: colors.border }]}>
+      <View style={rowStyles.row}>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityLabel={onToggle ? `${completed ? 'Reopen' : 'Complete'} ${name}` : name}
+          accessibilityState={{ checked: completed, disabled: busy || !onToggle }}
+          disabled={busy || !onToggle}
+          onPress={onToggle}
+          style={rowStyles.iconTarget}
+        >
+          <View
+            accessible={false}
+            style={[
+              rowStyles.circle,
+              {
+                borderColor: completed ? colors.action : colors.border,
+                backgroundColor: completed ? colors.action : undefined,
+              },
+            ]}
+          >
+            {completed && <Text style={{ color: colors.actionText, fontWeight: '700' }}>✓</Text>}
+          </View>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${name}`}
+          accessibilityHint={due ? `Due ${due}` : undefined}
+          disabled={busy}
+          onPress={onOpen}
+          style={rowStyles.titleTarget}
+        >
+          <Text
+            style={{
+              color: completed ? colors.muted : colors.text,
+              fontSize: 17,
+              textDecorationLine: completed ? 'line-through' : 'none',
+            }}
+          >
+            {name}
+          </Text>
+          {due && <Text style={{ color: colors.muted, fontSize: 13 }}>Due {due}</Text>}
+        </Pressable>
+        {canDelete && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${expanded ? 'Hide actions for' : 'Actions for'} ${name}`}
+            accessibilityState={{ expanded }}
+            disabled={busy}
+            onPress={() => setExpanded(!expanded)}
+            style={rowStyles.iconTarget}
+          >
+            <Text style={{ color: colors.text, fontSize: 22 }}>⋯</Text>
+          </Pressable>
+        )}
+      </View>
+      {canDelete && expanded && (
+        <View style={rowStyles.actions}>
+          <TaskButton label={`Delete ${name}`} disabled={busy} onPress={onDelete} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+const rowStyles = StyleSheet.create({
+  container: { borderTopWidth: StyleSheet.hairlineWidth },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  iconTarget: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  circle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  titleTarget: { flex: 1, minHeight: 44, justifyContent: 'center', paddingVertical: 6 },
+  actions: { alignItems: 'flex-end', paddingBottom: 8 },
+});
+
+const headerStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { flex: 1, fontSize: 28, fontWeight: '700' },
+  refresh: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+});
+
+const sectionStyles = StyleSheet.create({
+  separator: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+});
+
+type TaskNotice = { kind: 'warning' | 'error'; text: string };
+
+export function TasksScreen({
+  session,
+  calendar,
+  onBack,
+  options,
+  task: selected,
+  onOpenTask,
+  onEditorRefresh,
+}: {
+  session: AuthSession;
+  calendar: CalDAVCalendar;
+  onBack: () => void;
+  options?: { fetchImpl?: FetchLike; timeoutMs?: number };
+  task?: DavTask;
+  onOpenTask?: (task: DavTask) => void;
+  onEditorRefresh?: () => void;
+}) {
+  const colors = useAuthColors();
+  const [tasks, setTasks] = useState<DavTask[] | null>(null);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [title, setTitle] = useState('');
+  const [busy, setBusy] = useState(!selected);
+  const [notice, setNotice] = useState<TaskNotice | null>(null);
+  const [stale, setStale] = useState(!selected);
+  const [edits, setEdits] = useState<QueuedTaskEdit[] | null>(null);
+  const [queueNotice, setQueueNotice] = useState<TaskNotice | null>(null);
+  const pending = useRef(false);
+  const accept = useCallback(
+    (items: DavTask[]) => {
+      setTasks(items);
+      setStale(false);
+      void readCache.writeTasks(session, calendar.url, items);
+    },
+    [session, calendar.url],
+  );
+  useEffect(() => {
+    let active = true;
+    taskEditQueue.list(session).then(
+      (items) => {
+        if (active) setEdits(items);
+      },
+      () => {
+        if (active)
+          setQueueNotice({ kind: 'error', text: 'Could not open saved edits on this device.' });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (selected) return;
+    let active = true;
+    const cached = calendar.canRead
+      ? readCache.readTasks(session, calendar.url).then((snapshot) => {
+          if (active && snapshot !== null) setTasks(snapshot);
+          return snapshot;
+        })
+      : Promise.resolve(null);
+    cached
+      .then((snapshot) => (active ? listTasks(session, calendar, options, snapshot) : null))
+      .then((items) => {
+        if (active && items !== null) accept(items);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          if (isAccessError(err)) setTasks(null);
+          setNotice(taskFailure(err, true));
+        }
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accept, calendar, options, selected, session]);
+
+  const back = () => {
+    if (pending.current) return;
+    onBack();
+  };
+
+  async function run(write?: () => Promise<unknown>, afterWrite?: () => void, local = false) {
+    if (
+      pending.current ||
+      busy ||
+      (write && !local && (stale || !calendar.canWrite || edits === null))
+    )
+      return;
+    pending.current = true;
+    setBusy(true);
+    setNotice(null);
+    let saved = false;
+    let refreshing = false;
+    try {
+      if (write) {
+        const queued = (await write()) === 'queued-locally';
+        saved = !local && !queued;
+        afterWrite?.();
+        if (queued) return;
+      }
+      if (selected) {
+        onEditorRefresh?.();
+        onBack();
+      } else {
+        refreshing = true;
+        setStale(true);
+        const previous: SavedTask[] | null =
+          tasks?.map((item) => ({
+            ...item,
+            syncRevision:
+              item.etag ??
+              ('syncRevision' in item && typeof item.syncRevision === 'string'
+                ? item.syncRevision
+                : null),
+            etag: null,
+          })) ?? null;
+        accept(await listTasks(session, calendar, options, previous));
+      }
+    } catch (err) {
+      setStale(true);
+      if (isAccessError(err)) setTasks(null);
+      setNotice(taskFailure(err, refreshing, saved));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const canWrite = calendar.canWrite && !stale;
+  const selectedEdit = selected && edits?.find(({ taskUrl }) => taskUrl === selected.url);
+  const selectedRevision = selected && comparisonRevision(selected);
+  const onlineEdit = !!selected?.etag && canWrite;
+  const eligible =
+    edits !== null &&
+    !selectedEdit &&
+    !!selectedRevision &&
+    (onlineEdit ||
+      (selected?.etag === null && (calendar.canWrite || calendar.cachedCanWrite === true)));
+
+  async function saveEdit(change: TaskMetadataChange) {
+    if (!selected || !selectedRevision || !eligible) return;
+    const enqueue = () =>
+      taskEditQueue.enqueue(
+        session,
+        { ...calendar, canWrite: calendar.canWrite || calendar.cachedCanWrite === true },
+        { ...selected, etag: selectedRevision },
+        change,
+      );
+    await run(
+      async () => {
+        if (onlineEdit) {
+          try {
+            await updateTask(session, calendar, selected, change, options);
+            return;
+          } catch (err) {
+            if (!isConnectionError(err)) throw err;
+          }
+        }
+        await enqueue();
+      },
+      undefined,
+      !onlineEdit,
+    );
+  }
+
+  async function syncEdits() {
+    setQueueNotice(null);
+    await run(
+      async () => {
+        const result = await replayTaskEdits(session);
+        setEdits(await taskEditQueue.list(session));
+        if (result.status === 'failed') {
+          setQueueNotice(
+            isConnectionError(result.error)
+              ? {
+                  kind: 'warning',
+                  text: 'Couldn’t reach Nextcloud. Your pending edits are saved on this device. Try syncing again when connected.',
+                }
+              : {
+                  kind: 'error',
+                  text: 'Could not finish syncing. Unsynced edits are still saved on this device.',
+                },
+          );
+        }
+      },
+      undefined,
+      true,
+    );
+  }
+
+  async function discardEdit(id: number) {
+    if (pending.current || busy) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await taskEditQueue.discardConflict(session, id);
+      setEdits(await taskEditQueue.list(session));
+    } catch {
+      setQueueNotice({ kind: 'error', text: 'Could not discard the local edit.' });
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const canAddLocally =
+    tasks !== null &&
+    (calendar.canWrite || calendar.cachedCanWrite === true) &&
+    (notice?.kind === 'warning' || (!stale && calendar.cachedCanWrite === true));
+  const add = () => {
+    const summary = title.trim();
+    if (!summary || edits === null || (!canWrite && !canAddLocally)) return;
+    void run(
+      async () => {
+        const uid = randomUUID();
+        const at = new Date();
+        if (canWrite) {
+          try {
+            await createTask(session, calendar, uid, summary, at, options);
+            return;
+          } catch (error) {
+            if (!isConnectionError(error)) throw error;
+            setStale(true);
+            setNotice(taskFailure(error, true));
+          }
+        }
+        await taskEditQueue.enqueueCreation(
+          session,
+          { ...calendar, canWrite: true },
+          uid,
+          summary,
+          at,
+        );
+        setTitle('');
+        if (!canWrite && notice?.kind === 'warning') setNotice(notice);
+        try {
+          setEdits(await taskEditQueue.list(session));
+        } catch {
+          setQueueNotice({
+            kind: 'error',
+            text: 'Task saved on this device. Reopen this list to see pending changes.',
+          });
+        }
+        return 'queued-locally';
+      },
+      () => setTitle(''),
+      !canWrite,
+    );
+  };
+  const addDisabled = busy || (!canWrite && !canAddLocally) || edits === null;
+  const openRows: ReactElement[] = [];
+  const completedRows: ReactElement[] = [];
+  for (const item of tasks ?? []) {
+    const entry =
+      item.resource.occurrences.find(({ recurrenceId }) => recurrenceId === null) ??
+      item.resource.occurrences[0];
+    const name = entry.summary || 'Untitled task';
+    const recurrence = readTaskRecurrence(item.resource.serialize());
+    const basic =
+      canWrite &&
+      edits !== null &&
+      !edits.some(({ taskUrl }) => taskUrl === item.url) &&
+      !!item.etag &&
+      !item.etag.startsWith('W/') &&
+      (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
+    const rows = entry.completed ? completedRows : openRows;
+    rows.push(
+      <TaskRow
+        key={item.url}
+        name={name}
+        busy={busy && !stale}
+        completed={entry.completed}
+        onOpen={() => {
+          const saved: SavedTask = { ...item, etag: null, syncRevision: comparisonRevision(item) };
+          onOpenTask?.(stale || calendar.cachedCanWrite ? saved : item);
+        }}
+        due={entry.due?.value}
+        onToggle={
+          basic
+            ? () =>
+                void run(() =>
+                  updateTask(
+                    session,
+                    calendar,
+                    item,
+                    { completed: !entry.completed, at: new Date() },
+                    options,
+                  ),
+                )
+            : undefined
+        }
+        onDelete={
+          basic
+            ? () =>
+                Alert.alert('Delete task?', `Remove “${name}” from this list?`, [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: () => void run(() => deleteTask(session, calendar, item, options)),
+                  },
+                ])
+            : undefined
+        }
+      />,
+    );
+  }
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={{ padding: 20, gap: 12 }}
+          keyboardShouldPersistTaps="handled"
+        >
+          <TaskIconButton
+            icon="back"
+            label={selected ? 'Back to tasks' : 'Back to lists'}
+            disabled={busy && !stale}
+            onPress={back}
+          />
+          <View style={headerStyles.row}>
+            <Text accessibilityRole="header" style={[headerStyles.title, { color: colors.text }]}>
+              {calendar.displayName}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Refresh tasks"
+              accessibilityState={{ disabled: busy }}
+              disabled={busy}
+              onPress={() => void run()}
+              style={headerStyles.refresh}
+            >
+              <Text style={{ color: busy ? colors.muted : colors.action, fontSize: 24 }}>↻</Text>
+            </Pressable>
+          </View>
+          {!calendar.canWrite && (
+            <Text style={{ color: colors.muted }}>
+              {calendar.cachedCanWrite
+                ? 'Saved list · edits sync when you choose'
+                : 'Read-only list'}
+            </Text>
+          )}
+          {!selected && stale && tasks !== null && notice?.kind !== 'warning' && (
+            <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
+          )}
+          {notice && <Notice notice={notice} hasSnapshot={tasks !== null} />}
+          {busy && (
+            <Text accessibilityLiveRegion="polite" style={{ color: colors.muted }}>
+              Working…
+            </Text>
+          )}
+          {queueNotice &&
+            !(queueNotice.kind === 'warning' && notice?.kind === 'warning' && tasks !== null) && (
+              <Notice notice={queueNotice} />
+            )}
+          {selectedEdit && (
+            <Text style={{ color: selectedEdit.conflicted ? colors.error : colors.muted }}>
+              {selectedEdit.conflicted
+                ? 'This task has a conflicting local edit.'
+                : 'This task has a pending local edit.'}{' '}
+              See Pending edits in the task list.
+            </Text>
+          )}
+          {!selected && edits && (
+            <PendingTaskEdits
+              edits={edits}
+              busy={busy || !calendar.canRead}
+              onSync={() => void syncEdits()}
+              onDiscard={(id) => void discardEdit(id)}
+            />
+          )}
+          {selected ? (
+            <TaskEditor
+              key={selected.url}
+              task={selected}
+              writable={eligible}
+              offline={!onlineEdit}
+              busy={busy}
+              onClose={back}
+              onSave={(change) => void saveEdit(change)}
+              onRepeat={(rule) =>
+                void run(() => updateTaskRecurrence(session, calendar, selected, rule, options))
+              }
+            />
+          ) : (
+            <>
+              {(calendar.canWrite || calendar.cachedCanWrite) && (
+                <>
+                  <TaskField label="New task title" value={title} onChangeText={setTitle} />
+                  <TaskButton
+                    label="Add task"
+                    disabled={addDisabled || !title.trim()}
+                    onPress={add}
+                  />
+                </>
+              )}
+              {tasks?.length === 0 && <Text style={{ color: colors.muted }}>No tasks yet.</Text>}
+              <View>{openRows}</View>
+              {completedRows.length > 0 && (
+                <>
+                  {openRows.length === 0 && (
+                    <Text style={{ color: colors.muted }}>No open tasks.</Text>
+                  )}
+                  <View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Completed tasks (${completedRows.length})`}
+                      accessibilityState={{ expanded: completedExpanded }}
+                      onPress={() => setCompletedExpanded((expanded) => !expanded)}
+                      style={[
+                        sectionStyles.separator,
+                        { backgroundColor: colors.surface, borderTopColor: colors.border },
+                      ]}
+                    >
+                      <Text style={{ color: colors.text, fontWeight: '600' }}>
+                        Completed ({completedRows.length})
+                      </Text>
+                      <Text style={{ color: colors.muted }}>{completedExpanded ? '⌃' : '⌄'}</Text>
+                    </Pressable>
+                    {completedExpanded && completedRows}
+                  </View>
+                </>
+              )}
+            </>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+function Notice({ notice, hasSnapshot = true }: { notice: TaskNotice; hasSnapshot?: boolean }) {
+  const colors = useAuthColors();
+  const warning = notice.kind === 'warning' && hasSnapshot;
+  return (
+    <Text
+      accessibilityRole={warning ? undefined : 'alert'}
+      accessibilityLiveRegion={warning ? 'polite' : undefined}
+      style={{ color: warning ? colors.warning : colors.error }}
+    >
+      {notice.kind === 'warning' && !hasSnapshot
+        ? 'Couldn’t reach Nextcloud, and there are no saved tasks for this list. Try again when connected.'
+        : notice.text}
+    </Text>
+  );
+}
+
+function taskFailure(error: unknown, refreshing: boolean, saved = false): TaskNotice {
+  if (refreshing && isConnectionError(error)) {
+    const prefix = saved
+      ? 'Change saved, but Nextcloud couldn’t be reached for a refresh.'
+      : 'Couldn’t reach Nextcloud.';
+    return {
+      kind: 'warning',
+      text: `${prefix} Showing saved tasks. Sync any pending edits when connected.`,
+    };
+  }
+  const text = error instanceof Error ? error.message : 'Something went wrong.';
+  return { kind: 'error', text: saved ? `Change saved, but refresh failed: ${text}` : text };
+}
+
+function isConnectionError(error: unknown): boolean {
+  return error instanceof CalDAVError && (error.code === 'network' || error.code === 'timeout');
+}
+
+function comparisonRevision(task: DavTask): string | null {
+  const revision = task.etag ?? ('syncRevision' in task ? task.syncRevision : null);
+  return typeof revision === 'string' && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(revision)
+    ? revision
+    : null;
+}
+
+function isAccessError(error: unknown): boolean {
+  return (
+    error instanceof CalDAVError && ['unauthorized', 'forbidden', 'not_found'].includes(error.code)
+  );
+}

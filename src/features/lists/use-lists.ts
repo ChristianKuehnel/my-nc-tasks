@@ -28,6 +28,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readCache } from '@/services/storage/read-cache';
 
 import { createCalendar, type CreateCalendarDeps } from '@/services/caldav/collections';
 import { CalDAVError } from '@/services/caldav/http';
@@ -52,6 +53,7 @@ export type ListsStatus = 'loading' | 'error' | 'ready';
 
 export interface UseListsResult {
   status: ListsStatus;
+  isCached?: boolean;
   /** Human-readable discovery failure message, or `null`. */
   error: string | null;
   /** Task lists (VTODO-capable calendars) owned by the user. */
@@ -128,6 +130,8 @@ export function useLists(
   const [status, setStatus] = useState<ListsStatus>('loading');
   const [error, setError] = useState<string | null>(null);
   const [calendars, setCalendars] = useState<CalDAVCalendar[]>([]);
+  const [isCached, setIsCached] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [trash, setTrash] = useState<DiscoveredCalendars['trash']>();
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -140,24 +144,26 @@ export function useLists(
   const homeSetRef = useRef<string | null>(null);
   const davRootRef = useRef<string | null>(null);
 
-  const applyDiscovery = useCallback((discovered: DiscoveredCalendars) => {
-    homeSetRef.current = discovered.homeSetUrl;
-    davRootRef.current = discovered.davRootUrl;
-    setSharingSupported(discovered.capabilities.sharing);
-    setTrash(discovered.trash);
-    // A fresh discovery invalidates any per-calendar share state (calendars
-    // may have been added or removed server-side).
-    setShares({});
-    setCalendars(discovered.calendars.filter((calendar) => calendar.isTaskList));
-    setStatus('ready');
-  }, []);
-
-  const applyDiscoveryError = useCallback((err: unknown) => {
-    setError(describeError(err));
-    setCalendars([]);
-    setTrash(undefined);
-    setStatus('error');
-  }, []);
+  const applyDiscovery = useCallback(
+    (discovered: DiscoveredCalendars) => {
+      homeSetRef.current = discovered.homeSetUrl;
+      davRootRef.current = discovered.davRootUrl;
+      setSharingSupported(discovered.capabilities.sharing);
+      setTrash(discovered.trash);
+      // A fresh discovery invalidates any per-calendar share state (calendars
+      // may have been added or removed server-side).
+      setShares({});
+      setCalendars(discovered.calendars.filter((calendar) => calendar.isTaskList));
+      setIsCached(false);
+      setError(null);
+      void readCache.writeLists(
+        { serverUrl, loginName },
+        discovered.calendars.filter((calendar) => calendar.isTaskList && calendar.canRead),
+      );
+      setStatus('ready');
+    },
+    [serverUrl, loginName],
+  );
 
   const discover = useCallback(
     () => discoverCalendars({ serverUrl, loginName, appPassword }, { fetchImpl, timeoutMs }),
@@ -165,16 +171,56 @@ export function useLists(
   );
 
   useEffect(() => {
-    // The initial state is already `loading`; the setState calls happen inside
-    // the promise callbacks, not synchronously in the effect body.
-    discover().then(applyDiscovery).catch(applyDiscoveryError);
-  }, [discover, applyDiscovery, applyDiscoveryError]);
+    let active = true;
+    let fresh = false;
+    const cached = readCache.readLists({ serverUrl, loginName }).then((snapshot) => {
+      if (active && !fresh && snapshot !== null) {
+        setCalendars(
+          snapshot.map((calendar) => ({
+            ...calendar,
+            cachedCanWrite: calendar.canWrite,
+            canWrite: false,
+          })),
+        );
+        setIsCached(true);
+        setStatus('ready');
+      }
+      return snapshot;
+    });
+    discover()
+      .then((result) => {
+        if (!active) return;
+        fresh = true;
+        applyDiscovery(result);
+      })
+      .catch(async (err: unknown) => {
+        const snapshot = await cached;
+        if (!active) return;
+        setError(describeError(err));
+        if (
+          snapshot === null ||
+          (err instanceof CalDAVError && ['forbidden', 'unauthorized'].includes(err.code))
+        ) {
+          setCalendars([]);
+          setIsCached(false);
+          setStatus('error');
+        }
+        setTrash(undefined);
+        setSharingSupported(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [discover, applyDiscovery, serverUrl, loginName, refreshKey]);
 
   const refresh = useCallback(() => {
-    setStatus('loading');
+    homeSetRef.current = null;
+    davRootRef.current = null;
+    setIsCached(true);
+    setStatus((value) => (value === 'error' ? 'loading' : value));
     setError(null);
-    discover().then(applyDiscovery).catch(applyDiscoveryError);
-  }, [discover, applyDiscovery, applyDiscoveryError]);
+    setRefreshKey((value) => value + 1);
+  }, []);
 
   /**
    * Run a list mutation (rename / delete / unsubscribe) and re-discover so
@@ -185,7 +231,7 @@ export function useLists(
    */
   const runMutation = useCallback(
     async (mutate: () => Promise<void | DiscoveredCalendars>): Promise<boolean> => {
-      if (isMutating) {
+      if (isCached || isMutating) {
         return false;
       }
       setMutationError(null);
@@ -203,13 +249,13 @@ export function useLists(
         setIsMutating(false);
       }
     },
-    [isMutating, applyDiscovery, discover],
+    [isCached, isMutating, applyDiscovery, discover],
   );
 
   const createList = useCallback(
     async (name: string): Promise<boolean> => {
       const homeSetUrl = homeSetRef.current;
-      if (homeSetUrl === null || isCreating) {
+      if (homeSetUrl === null || isCached || isCreating) {
         return false;
       }
       setCreateError(null);
@@ -230,7 +276,17 @@ export function useLists(
         setIsCreating(false);
       }
     },
-    [serverUrl, loginName, appPassword, fetchImpl, timeoutMs, isCreating, discover, applyDiscovery],
+    [
+      serverUrl,
+      loginName,
+      appPassword,
+      fetchImpl,
+      timeoutMs,
+      isCached,
+      isCreating,
+      discover,
+      applyDiscovery,
+    ],
   );
 
   const renameList = useCallback(
@@ -389,6 +445,7 @@ export function useLists(
 
   return {
     status,
+    isCached,
     error,
     owned,
     shared,

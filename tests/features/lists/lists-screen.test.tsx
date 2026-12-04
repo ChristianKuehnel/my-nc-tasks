@@ -240,6 +240,25 @@ describe('ListsScreen', () => {
     await fireEvent.press(screen.getByLabelText('Restore Old list'));
     await fireEvent.press(screen.getByLabelText('Confirm restore list'));
     expect(restoreList).toHaveBeenCalledWith(trashed.url);
+    await fireEvent.press(screen.getByRole('button', { name: 'Back to task lists' }));
+    expect(screen.getByText('Tasks')).toBeOnTheScreen();
+  });
+
+  it('renders labeled icon-only actions with full-sized touch targets', async () => {
+    await renderScreen({ trashSupported: true, sharingSupported: true, isMutating: true });
+    for (const name of [
+      'Rename Tasks',
+      'Share Tasks',
+      'Move Tasks to Trash',
+      "Unsubscribe from Bob's Tasks",
+    ]) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveStyle({ minWidth: 44, minHeight: 44 });
+    }
+    for (const text of ['Rename', 'Share', 'Move to Trash', 'Unsubscribe']) {
+      expect(screen.queryByText(text)).toBeNull();
+    }
   });
 
   it('refuses to offer delete for a shared list', async () => {

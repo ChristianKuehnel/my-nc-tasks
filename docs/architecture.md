@@ -14,16 +14,16 @@ versions or layering decisions change.
 
 ## Technology stack (pinned)
 
-| Component    | Version               | Pin location                                    | Notes                                                                                                                                                                            |
-| ------------ | --------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Expo SDK     | ~58.1.0               | `package.json`                                  | RN 0.88, React 19.3                                                                                                                                                              |
-| React Native | 0.88.1                | `package.json`                                  |                                                                                                                                                                                  |
-| React        | 19.3.0                | `package.json`                                  |                                                                                                                                                                                  |
-| Node.js      | 22.23.5               | `.node-version`, `.mise.toml`                   | Latest 22.x (LTS); Expo requires >=22.13 on the 22 line; some tooling (lint-staged 17) requires >=22.22.1                                                                        |
-| pnpm         | 12.21.0               | `package.json` (`packageManager`), `.mise.toml` | via Corepack or mise                                                                                                                                                             |
-| TypeScript   | ~6.0.3                | `package.json`                                  | strict mode                                                                                                                                                                      |
-| Router       | expo-router ~58.0.33  | `package.json`                                  | file-based routing under `src/app`                                                                                                                                               |
-| XML parser   | fast-xml-parser 4.5.7 | `package.json`                                  | v4 pinned on purpose: CJS build with bundled types, single dependency (`strnum`) — compatible with Metro/Hermes; v5 is an ESM Nodable rewrite that is not a safe fit for Expo Go |
+| Component    | Version                | Pin location                                    | Notes                                                                                                                           |
+| ------------ | ---------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Expo SDK     | ~58.1.1                | `package.json`                                  | RN 0.88, React 19.3                                                                                                             |
+| React Native | 0.88.1                 | `package.json`                                  |                                                                                                                                 |
+| React        | 19.3.0                 | `package.json`                                  |                                                                                                                                 |
+| Node.js      | 22.23.5                | `.node-version`, `.mise.toml`                   | Latest 22.x (LTS); Expo requires >=22.13 on the 22 line; some tooling (lint-staged 17) requires >=22.22.1                       |
+| pnpm         | 12.21.0                | `package.json` (`packageManager`), `.mise.toml` | via Corepack or mise                                                                                                            |
+| TypeScript   | ~6.0.3                 | `package.json`                                  | strict mode                                                                                                                     |
+| Router       | expo-router ~58.0.34   | `package.json`                                  | file-based routing under `src/app`                                                                                              |
+| XML parser   | fast-xml-parser 5.12.1 | `package.json`, `pnpm-lock.yaml`                | Parses CalDAV XML. The v5 upgrade passed the iOS bundle check and a physical iPhone user-search smoke test in Expo Go (PR #49). |
 
 ### Why Expo SDK 58
 
@@ -313,11 +313,13 @@ escaped summary.
 
 ## Basic task CRUD (Phase 2.2)
 
-`src/services/caldav/tasks.ts` queries a single collection for VTODO
-resources and fetches each original body and its ETag together with `GET`.
-This avoids using a REPORT snapshot's ETag for a separately fetched body.
-Only direct children of the selected collection are accepted. Reads and
-writes use the discovered privileges; the server is still authoritative.
+`src/services/caldav/tasks.ts` keeps each VTODO body paired with its own
+ETag, whether returned in one REPORT or by the compatibility GET path.
+Only direct children of the selected collection are accepted. DAV task
+URLs normalize the hex case of percent escapes before comparison so
+accented slugs work across discovery, inventory, and multiget. Path
+separators are not decoded as part of that normalization. Reads and writes
+use the discovered privileges; the server is still authoritative.
 
 Creation sends `If-None-Match: *`; updates and deletes require a strong
 ETag and send `If-Match`. A `412` is a conflict and is never retried
@@ -365,6 +367,128 @@ Rules with extra fields (including `COUNT`, `UNTIL`, and `BYDAY`),
 parameterized or duplicate rules, recurrence dates, and exception
 instances stay read-only and are preserved verbatim. The service does not
 expand occurrences or complete recurring tasks.
+
+## Task screen (Phase 2.6)
+
+Opening a readable active list uses the discovered collection and the
+authenticated session in memory. The list overview, tasks, and task
+editor have separate native stack entries so iOS back gestures reveal
+the correct previous screen. Task screens and the Trash view use an
+iOS-style back chevron. Task-list rows use the same outline icons as
+Nextcloud Tasks for rename, share, and move to Trash, and a broken-link
+icon for unsubscribe. The icons sit close together to give list names
+more room, without shrinking the 44-point touch targets or removing
+accessible labels. The task screen offers quick add, a
+metadata editor, simple recurrence controls, and completion, reopening,
+and confirmed deletion for non-recurring tasks. Each task has a compact
+row with a completion circle and a tappable title. Open tasks appear
+first; completed tasks sit below a separator with a count and are collapsed by default.
+Completed titles are
+struck through. A swipe or the row's menu reveals Delete. Writes reload server state.
+An error blocks further mutations until refresh, avoiding retries with
+an old ETag. Hierarchy and moves remain service APIs; smart views and
+offline editing are separate work.
+
+## Smart views and sorting (Phase 2.7)
+
+Smart views query readable active task lists on demand, with at most three
+lists loading at once. They do not create server-side collections or persist
+task data. Rows retain their source list so editing uses its permissions,
+and failures from one list are reported without hiding other lists' results.
+
+- **Today:** open tasks due today or earlier, or with a start date today.
+- **Scheduled:** open tasks with a start or due date, including overdue tasks.
+- **Important:** open tasks with priorities 1–4 (0 means no priority).
+- **All:** open tasks first, followed by completed tasks.
+
+Date sort uses the due day, falling back to the start day, with undated
+items last. UTC timestamps use the device's local day; all-day, floating
+and TZID timestamps keep their recorded calendar day. Recurring resources
+appear once; these views do not expand future occurrences.
+
+## SQLite foundation (Phase 3.1)
+
+`src/services/storage/database.ts` opens a private SQLite connection and
+applies versioned migrations before returning it. Schema changes and the
+`user_version` marker commit together. A failure rolls back, and an app
+older than the database refuses to open it rather than resetting it.
+
+Lists, tasks, share metadata, sync cursors, and pending operations are
+scoped to a server/login pair. The schema stores raw VTODO text and ETags
+without rewriting either. Foreign keys enforce account and list boundaries;
+removing a list snapshot does not delete pending edits. App passwords remain
+in SecureStore.
+
+### Cached reads (Phase 3.2)
+
+An account-scoped snapshot table holds the last successful readable list
+overview and task resources from lists opened online. List discovery races
+the cache read; task loading reads the cache first to pick the appropriate
+REPORT. Saved task rows have no write ETag, and cached list permissions
+cannot authorize direct server writes. Explicit authorization failures
+hide saved server data. Storage failure falls back to network loading.
+Smart views do not persist their own snapshots.
+
+### Batched task refresh (Phase 3.3, #67)
+
+A cold list load asks for full calendar data and ETags in one
+`calendar-query` REPORT. With a saved snapshot, an ETag-only inventory
+revalidates bodies with matching strong ETags. New, changed, or unversioned
+resources are downloaded in `calendar-multiget` batches of up to 50. When a
+server explicitly rejects or limits a bulk operation, the client falls back
+to an inventory, smaller batches, or per-resource GETs as appropriate.
+
+Only a complete successful refresh can replace the snapshot and apply
+removals. Malformed XML, failed report entries, missing batch responses,
+and revisions that change between requests fail the refresh. Saved rows
+stay visible and read-only while refreshing or after a transient failure.
+Stored revisions are used only for comparison; only a server-verified
+revision becomes a write precondition. REPORT text keeps the full
+iCalendar content without trimming or reserializing it, although XML
+normalizes literal line endings. Smart views benefit from bulk reads but
+do not yet persist their own snapshots.
+
+### Foreground startup refresh (#60)
+
+After session restore or sign-in, a best-effort queue discovers readable task
+lists and refreshes their SQLite snapshots one at a time, yielding between
+lists. The overview loads independently and never waits for the queue.
+Only a complete refresh replaces a snapshot. A list-specific failure leaves
+that list's cache intact and does not block other lists; a connection or
+credential failure stops the pass.
+
+The queue pauses when a task screen is opened or the app leaves the foreground,
+cancels the active DAV read, and discards late responses. It resumes unfinished
+work on return to the overview, and stops on sign-out. Open lists keep their
+existing cache-first foreground refresh, which does not wait for the queue.
+This is not iOS background execution, periodic sync, or sync-token mode.
+
+### Durable task edit queue (Phase 3.4, #77)
+
+The queue stores basic task edits by server/account in SQLite, independent
+of the read cache. Each entry contains the exact edited VTODO and the
+strong ETag of the original body. Only one edit per task can be pending.
+Replay verifies the list is still writable, then sends the original
+`If-Match` in insertion order. Only a confirmed write removes its entry.
+A conflict or unconfirmed write stops replay and leaves the pending
+payload intact; replay never substitutes a newer ETag or retries
+unconditionally. A crash between a server write and local acknowledgement
+can surface as a conflict on a later replay.
+
+Basic editor fields can be saved to the queue when a cached task has a
+strong original revision and the last known list permission allowed
+editing. A network/timeout failure during an online edit can also queue
+the edit. The task list shows an account-wide Pending edits section,
+separate from server rows, with an explicit sync action. Conflicts are
+durable, block FIFO replay, and preserve the local values for review.
+Discarding a conflict requires confirmation and never changes Nextcloud.
+Offline creation in a previously loaded writable list adds the exact
+VTODO to the same queue with a stable task URL and no base ETag. Replay
+checks current permissions and uses `If-None-Match: *`, never replacing
+an existing resource. An ambiguous online create queues the same UID;
+if the original PUT succeeded, a conflict can appear on replay rather
+than creating a duplicate. Offline delete, completion, recurrence
+changes, and automatic sync are not included.
 
 ## Data safety principles
 

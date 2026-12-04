@@ -124,8 +124,39 @@ The app should open the task-list screen even if discovery is still
 loading, finds no lists, or reports an error.
 Once the lists load, create a uniquely named test list and confirm it
 appears without leaving the screen.
-Individual list rows are display-only in Phase 1.3; opening a list to
-view its tasks comes in Phase 2.
+Tap an active list name to open its tasks (Phase 2.6).
+
+### Phase 2.6: task screen on iPhone
+
+In Expo Go on a dedicated test account, open a disposable task list.
+Use the circular-arrow icon beside the list title to refresh its tasks.
+
+1. Quickly add a task, open it, edit the title, notes, priority, and due
+   date, and confirm the values match Nextcloud Tasks after refreshing.
+2. Tap the circle to complete the task. Verify that the circle is checked
+   and the task moves below the **Completed** separator with its title
+   struck through when shown. Completed tasks start hidden. Tap the
+   down chevron to show them or the up chevron to hide them;
+   open tasks should stay visible above it. Tap the task's circle again
+   to reopen it and confirm it moves back above the separator.
+   Swipe left or tap **⋯** to reveal Delete, then confirm deletion.
+3. Give a different task a start date, reopen it, and add or remove a
+   simple repeat rule. Check that a task with an advanced rule is readable
+   but not editable.
+4. Open a read-only share and check that mutation controls are absent.
+   Check that the task screen stays readable in Light and Dark mode.
+5. In a task editor, swipe right from the iPhone's left edge. Confirm the
+   gesture returns to the current list's tasks. Swipe again to return to
+   the list overview. Neither swipe should reveal **Connected**, even
+   while the screen is sliding. A third swipe returns to **Connected**.
+
+### Phase 2.7: smart views on iPhone
+
+From **Task lists**, open Today, Scheduled, All, and Important. Using two
+disposable lists, check that an overdue task appears in Today, a future
+dated task appears in Scheduled, a task with priority 1 appears in
+Important, and completed tasks appear last in All. Try each sort option
+and open a task to confirm its original list and permissions are retained.
 
 ### Phase 1.4: verifying rename, delete, and unsubscribe
 
@@ -239,9 +270,12 @@ run `pnpm format && pnpm check` before committing/pushing.
 
 On a dedicated Nextcloud account with calendar trash enabled, create a
 disposable task list and add a task using Nextcloud Tasks. In Expo Go, use
-**Move to Trash** and confirm the list disappears from the active view.
+the **Move to Trash** icon (outlined trash can) and confirm the list
+disappears from the active view.
 Open **Trash**, restore the list, and confirm that both the list and its
-task return. Shared lists should still offer only **Unsubscribe**.
+task return. Shared lists should still offer only the broken-link
+**Unsubscribe** icon. Tap it and verify the confirmation appears before
+the shared list is removed.
 
 On a server without positive calendar trash retention, **Trash** and
 **Move to Trash** are not offered. **Delete** is a separate action with
@@ -264,7 +298,15 @@ gitignored `.env.nc-test`. Do not print or commit the values.
 ```
 
 This checks discovery without writing data; the suite skips without
-credentials. Only on a dedicated test account, change `NC_TEST_CREATE`
+credentials. Set `NC_TEST_TASK_DOWNLOADS=1` and keep `NC_TEST_CREATE=0` to
+also check batched task downloads. The dedicated account needs a readable
+task list containing at least one task. The check compares a REPORT body
+to GET without printing task contents and reports only aggregate counts.
+If an iPhone refresh rejects a task URL, copy only the bracketed
+`DAV-…` code shown in the error. It identifies the request phase and the
+failed URL check without disclosing the actual DAV href. Do not share raw
+request URLs, credentials, or task contents.
+Only on a dedicated test account, change `NC_TEST_CREATE`
 to `1` to also run a full mutation round-trip: create a list named
 `CalDAV check Ü & …`, rename it, and delete it with the
 `X-NC-CalDAV-No-Trashbin: 1` header (a real permanent delete, not a
@@ -291,6 +333,56 @@ discoverable in Trash but not in active lists, without needing a share fixture.
 | Nextcloud web                 | User confirmed the fresh read-only share appeared both in the Nextcloud web UI and in my-nc-tasks. The trashed test collection was not visible as an active list.                                                                                                    | Which web view showed the share (Tasks or Calendar)                                          |
 | iOS Reminders                 | The trashed test collection was not visible as an active list.                                                                                                                                                                                                       | Visibility of an active share                                                                |
 
+### Phase 3.2: cached reads on iPhone
+
+In Expo Go, load the list overview and open a disposable list containing a
+task while online. Return to the list overview, enable airplane mode, and
+open the same list without closing Expo Go. The saved lists and tasks
+should remain readable, with write actions disabled. Reconnect, retry the
+list overview, and reopen the list to verify that current server results
+and write actions return. A fully offline cold start requires a standalone
+build with its bundle included.
+Lists without a successful download do not have cached tasks. Smart views
+and offline edits are not included in this check.
+
+### Phase 3.3: compare first load and refresh on iPhone
+
+On the #67 branch, open a large list without a local snapshot (if available)
+and compare the time to first rows with the previous build. Then reopen or
+refresh a previously loaded list, such as Personal or Einkaufsliste, and
+check that rows stay visible throughout. On a disposable list, change one
+task from Nextcloud web, refresh on iPhone, and verify that the change
+appears and editing is available once the refresh finishes.
+
+### Foreground startup refresh on iPhone (#60)
+
+1. Create a disposable task list with one task in Nextcloud web. Do not
+   open the new list on the phone yet.
+2. Relaunch the app online in Expo Go. Open **Task lists** right away and
+   check that it shows without waiting for other lists to download. Open an
+   existing list right away, then return to the overview.
+3. Leave the overview open online briefly. Enable airplane mode without
+   closing Expo Go and open the previously unopened disposable list. Its
+   task should be visible and read-only.
+
+### Queued edits (Phase 3.4, #77)
+
+`pnpm exec jest tests/services/storage/task-edit-queue.test.ts --runInBand`
+exercises queue persistence across reopening a real SQLite database and
+conditional replay against mocked DAV responses. To verify on iPhone,
+load a writable disposable task while online, then enable airplane mode
+without closing Expo Go. Reopen the list, edit the cached task title, and
+tap **Save offline**. Check **Pending edits** for the local title.
+The list should show a non-blocking warning that Nextcloud could not
+be reached, not a raw network error. Pending edits should remain visible.
+Reconnect and use **Sync pending edits**. To verify a conflict, repeat
+but first change the same task in Nextcloud web before syncing. Confirm
+that the local edit remains visible and the server version is unchanged.
+For offline creation, enter a title in the saved writable list and tap
+**Add task**. Confirm that it immediately appears under **Pending
+changes**, then reconnect and tap **Sync pending changes**. Verify that
+the new task appears once in the list and in Nextcloud.
+
 ## Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main`
@@ -312,6 +404,13 @@ the other checks in pinned Expo Doctor (`1.21.8`). A separate advisory step
 runs the full online Doctor, so new upstream recommendations are visible
 without breaking an unchanged lockfile. Frozen installation, pnpm's minimum
 release age, and the dependency audit still apply.
+
+For a transitive advisory, prefer a targeted lockfile update within the
+existing dependency ranges. For example, `pnpm update cross-spawn --depth
+20 --lockfile-only` addressed
+[GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+without changing the Expo SDK. Verify the result with
+`pnpm install --frozen-lockfile` and `pnpm audit --audit-level=high`.
 
 > **Scope note:** all CI checks run on Linux. They are **not** an iOS
 > native compile — they validate the JavaScript bundle, the Expo

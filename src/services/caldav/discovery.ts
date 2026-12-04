@@ -36,6 +36,7 @@ import { ATTR_PREFIX, firstText, parseMultistatus, textList } from './xml';
 export interface DiscoveryDeps {
   fetchImpl?: Parameters<typeof webdavRequest>[0]['fetchImpl'];
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 const WELL_KNOWN_PATH = '/.well-known/carddav/';
@@ -195,6 +196,7 @@ async function probeWellKnown(
       body: PRINCIPAL_PROPFIND,
       fetchImpl: deps.fetchImpl,
       timeoutMs: deps.timeoutMs,
+      signal: deps.signal,
       followRedirects: true,
     });
     if (status !== 207) {
@@ -204,7 +206,10 @@ async function probeWellKnown(
     }
     return parsePrincipalProbe(body, credentials.serverUrl, finalUrl);
   } catch (err) {
-    if (err instanceof CalDAVError && (err.code === 'unauthorized' || err.code === 'forbidden')) {
+    if (
+      err instanceof CalDAVError &&
+      ['cancelled', 'unauthorized', 'forbidden'].includes(err.code)
+    ) {
       throw err;
     }
     // 404/405/parse errors on the .well-known probe are not fatal: the DAV
@@ -227,6 +232,7 @@ async function probeDavRoot(
     body: PRINCIPAL_PROPFIND,
     fetchImpl: deps.fetchImpl,
     timeoutMs: deps.timeoutMs,
+    signal: deps.signal,
   });
   // The root URL doubles as the DAV root for mapping `principal://` hrefs.
   return parsePrincipalProbe(body, credentials.serverUrl, url);
@@ -277,6 +283,7 @@ async function verifyHomeSetOwnership(
     body: OWNER_PROPFIND,
     fetchImpl: deps.fetchImpl,
     timeoutMs: deps.timeoutMs,
+    signal: deps.signal,
   });
   const [response] = parseMultistatus(body);
   const ownerHref = firstText(response.properties.owner);
@@ -308,6 +315,7 @@ async function ensureHomeSet(
     body: PRINCIPAL_PROPFIND,
     fetchImpl: deps.fetchImpl,
     timeoutMs: deps.timeoutMs,
+    signal: deps.signal,
   });
   const [response] = parseMultistatus(body);
   const homeHref = firstText(response.properties['calendar-home-set']);
@@ -415,6 +423,7 @@ async function listCalendars(
     body: HOME_SET_PROPFIND,
     fetchImpl: deps.fetchImpl,
     timeoutMs: deps.timeoutMs,
+    signal: deps.signal,
   });
 
   const normalizedHome = canonicalUrl(homeSetUrl, credentials.serverUrl);

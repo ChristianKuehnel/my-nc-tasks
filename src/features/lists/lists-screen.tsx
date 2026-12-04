@@ -16,12 +16,16 @@ import type { CreateCalendarDeps } from '@/services/caldav/collections';
 import type { CalendarShare, SharePrincipal } from '@/services/caldav/sharing';
 import type { CalDAVCalendar } from '@/services/caldav/types';
 import type { AuthSession } from '@/services/nextcloud/types';
+import { smartViews, type SmartView } from '@/features/tasks/smart-views';
+import { TaskIconButton } from '@/features/tasks/task-icon-button';
 import { useLists, type UseListsResult } from './use-lists';
 
 interface ListsScreenProps {
   session: AuthSession;
   /** Optional dependency overrides (used by tests). */
   options?: CreateCalendarDeps;
+  onOpenList?: (calendar: CalDAVCalendar) => void;
+  onOpenSmartView?: (view: SmartView) => void;
 }
 
 /** Which dialog is open (at most one at a time), or `null`. */
@@ -62,7 +66,7 @@ function shareSubtitle(shares: CalendarShare[]): string | null {
  * servers, or explicitly deleted where Trash is unavailable. Shared lists
  * can only be unsubscribed, without changing the owner's data.
  */
-export function ListsScreen({ session, options }: ListsScreenProps) {
+export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: ListsScreenProps) {
   const lists = useLists(toCredentials(session), options);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [showTrash, setShowTrash] = useState(false);
@@ -132,25 +136,51 @@ export function ListsScreen({ session, options }: ListsScreenProps) {
             accessibilityLabel="Create a new task list"
             style={({ pressed }) => [styles.newButton, pressed ? styles.pressed : null]}
             onPress={openCreate}
-            disabled={busy}
+            disabled={busy || lists.isCached}
           >
             <Text style={styles.newButtonText}>+ New list</Text>
           </Pressable>
         </View>
 
-        {lists.trashSupported && (
-          <RowButton
-            label={showTrash ? 'Back to task lists' : 'Trash'}
-            accessibilityLabel={showTrash ? 'Back to task lists' : 'Open Trash'}
-            disabled={busy}
-            onPress={() => {
-              if (!showTrash) lists.refresh();
-              setShowTrash(!showTrash);
-            }}
-          />
+        {lists.isCached && (
+          <View>
+            <Text style={styles.emptyText}>
+              {lists.error
+                ? 'Offline — showing saved lists.'
+                : 'Showing saved lists while refreshing.'}
+            </Text>
+            {lists.error && (
+              <RowButton
+                label="Retry"
+                accessibilityLabel="Retry loading task lists"
+                disabled={busy}
+                onPress={lists.refresh}
+              />
+            )}
+          </View>
         )}
+        {!lists.isCached &&
+          lists.trashSupported &&
+          (showTrash ? (
+            <TaskIconButton
+              icon="back"
+              label="Back to task lists"
+              disabled={busy}
+              onPress={() => setShowTrash(false)}
+            />
+          ) : (
+            <RowButton
+              label="Trash"
+              accessibilityLabel="Open Trash"
+              disabled={busy}
+              onPress={() => {
+                lists.refresh();
+                setShowTrash(true);
+              }}
+            />
+          ))}
 
-        {lists.trashSupported && showTrash ? (
+        {!lists.isCached && lists.trashSupported && showTrash ? (
           <Section title="Trash">
             {lists.trashed.length === 0 && <Text style={styles.emptyText}>Trash is empty.</Text>}
             {lists.trashed.map((calendar) => (
@@ -164,6 +194,21 @@ export function ListsScreen({ session, options }: ListsScreenProps) {
           </Section>
         ) : (
           <>
+            {onOpenSmartView && (
+              <Section title="Smart views">
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {smartViews.map((view) => (
+                    <RowButton
+                      key={view}
+                      label={view}
+                      accessibilityLabel={`Open ${view} smart view`}
+                      disabled={busy}
+                      onPress={() => onOpenSmartView(view)}
+                    />
+                  ))}
+                </View>
+              </Section>
+            )}
             {!hasLists && (
               <View style={styles.empty}>
                 <Text style={styles.emptyText}>
@@ -180,15 +225,25 @@ export function ListsScreen({ session, options }: ListsScreenProps) {
                     name={calendar.displayName}
                     subtitle={shareSubtitle(lists.getShares(calendar.url))}
                     busy={busy}
-                    onRename={() => openRename(calendar)}
-                    onShare={lists.sharingSupported ? () => openShare(calendar) : undefined}
+                    onRename={!lists.isCached ? () => openRename(calendar) : undefined}
+                    onOpen={
+                      calendar.canRead && onOpenList
+                        ? () =>
+                            onOpenList(lists.isCached ? { ...calendar, canWrite: false } : calendar)
+                        : undefined
+                    }
+                    onShare={
+                      !lists.isCached && lists.sharingSupported
+                        ? () => openShare(calendar)
+                        : undefined
+                    }
                     onTrash={
-                      lists.trashSupported && calendar.canWrite
+                      !lists.isCached && lists.trashSupported && calendar.canWrite
                         ? () => setDialog({ kind: 'trash', calendar })
                         : undefined
                     }
                     onDelete={
-                      lists.trashSupported
+                      lists.isCached || lists.trashSupported
                         ? undefined
                         : () => setDialog({ kind: 'delete', calendar })
                     }
@@ -205,7 +260,17 @@ export function ListsScreen({ session, options }: ListsScreenProps) {
                     name={calendar.displayName}
                     subtitle={calendar.canWrite ? 'Shared with you' : 'Shared with you · read-only'}
                     busy={busy}
-                    onUnsubscribe={() => setDialog({ kind: 'unsubscribe', calendar })}
+                    onUnsubscribe={
+                      !lists.isCached
+                        ? () => setDialog({ kind: 'unsubscribe', calendar })
+                        : undefined
+                    }
+                    onOpen={
+                      calendar.canRead && onOpenList
+                        ? () =>
+                            onOpenList(lists.isCached ? { ...calendar, canWrite: false } : calendar)
+                        : undefined
+                    }
                   />
                 ))}
               </Section>
@@ -392,6 +457,7 @@ interface ListRowProps {
   onTrash?: () => void;
   onRestore?: () => void;
   onUnsubscribe?: () => void;
+  onOpen?: () => void;
 }
 
 function ListRow({
@@ -404,6 +470,7 @@ function ListRow({
   onTrash,
   onRestore,
   onUnsubscribe,
+  onOpen,
 }: ListRowProps) {
   const hasActions =
     onRename !== undefined ||
@@ -415,7 +482,19 @@ function ListRow({
   return (
     <View style={styles.row} accessibilityRole="listitem" accessibilityLabel={name}>
       <View style={styles.rowText}>
-        <Text style={styles.rowName}>{name}</Text>
+        {onOpen ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Open list ${name}`}
+            disabled={busy}
+            onPress={onOpen}
+            style={{ minHeight: 44, justifyContent: 'center' }}
+          >
+            <Text style={styles.rowName}>{name}</Text>
+          </Pressable>
+        ) : (
+          <Text style={styles.rowName}>{name}</Text>
+        )}
         {subtitle !== undefined && subtitle !== null && (
           <Text style={styles.rowSubtitle}>{subtitle}</Text>
         )}
@@ -423,25 +502,25 @@ function ListRow({
       {hasActions && (
         <View style={styles.rowActions}>
           {onRename !== undefined && (
-            <RowButton
-              label="Rename"
-              accessibilityLabel={`Rename ${name}`}
+            <TaskIconButton
+              icon="rename"
+              label={`Rename ${name}`}
               disabled={busy}
               onPress={onRename}
             />
           )}
           {onShare !== undefined && (
-            <RowButton
-              label="Share"
-              accessibilityLabel={`Share ${name}`}
+            <TaskIconButton
+              icon="share"
+              label={`Share ${name}`}
               disabled={busy}
               onPress={onShare}
             />
           )}
           {onUnsubscribe !== undefined && (
-            <RowButton
-              label="Unsubscribe"
-              accessibilityLabel={`Unsubscribe from ${name}`}
+            <TaskIconButton
+              icon="unsubscribe"
+              label={`Unsubscribe from ${name}`}
               disabled={busy}
               onPress={onUnsubscribe}
             />
@@ -456,9 +535,9 @@ function ListRow({
             />
           )}
           {onTrash && (
-            <RowButton
-              label="Move to Trash"
-              accessibilityLabel={`Move ${name} to Trash`}
+            <TaskIconButton
+              icon="trash"
+              label={`Move ${name} to Trash`}
               disabled={busy}
               onPress={onTrash}
             />
@@ -893,7 +972,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 8,
   },
   rowText: {
     flex: 1,
@@ -909,7 +988,7 @@ const styles = StyleSheet.create({
   },
   rowActions: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 2,
   },
   rowButton: {
     borderRadius: 8,

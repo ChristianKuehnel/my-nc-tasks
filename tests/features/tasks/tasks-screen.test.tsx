@@ -1,0 +1,439 @@
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import { TasksScreen } from '@/features/tasks/tasks-screen';
+import * as service from '@/services/caldav';
+import { parseVTodoResource } from '@/services/caldav/vtodo';
+import { readCache } from '@/services/storage/read-cache';
+import { taskEditQueue } from '@/services/storage/task-edit-queue';
+import { replayTaskEdits } from '@/services/sync/replay-task-edits';
+
+jest.mock('@/services/storage/task-edit-queue', () => ({
+  taskEditQueue: {
+    list: jest.fn(),
+    enqueue: jest.fn(),
+    enqueueCreation: jest.fn(),
+    discardConflict: jest.fn(),
+  },
+}));
+jest.mock('@/services/sync/replay-task-edits', () => ({ replayTaskEdits: jest.fn() }));
+
+jest.mock('@/services/storage/read-cache', () => ({
+  readCache: { readTasks: jest.fn(), writeTasks: jest.fn() },
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'mock-uid' }));
+jest.mock('@/services/caldav', () => ({
+  ...jest.requireActual('@/services/caldav'),
+  listTasks: jest.fn(),
+  createTask: jest.fn(),
+  updateTask: jest.fn(),
+  updateTaskRecurrence: jest.fn(),
+}));
+
+const session = { serverUrl: 'https://example.test', loginName: 'user', appPassword: 'mock' };
+const calendar: service.CalDAVCalendar = {
+  url: 'https://example.test/tasks/',
+  displayName: 'Tasks',
+  components: ['VTODO'],
+  isTaskList: true,
+  isOwned: true,
+  isSharedWithMe: false,
+  canRead: true,
+  canWrite: true,
+  ownerUrl: null,
+  sharedAddresses: [],
+};
+const item = {
+  url: `${calendar.url}item.ics`,
+  etag: '"1"',
+  resource: parseVTodoResource(
+    'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:item\r\nSUMMARY:Buy milk\r\nEND:VTODO\r\nEND:VCALENDAR\r\n',
+  ),
+};
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.mocked(readCache.readTasks).mockResolvedValue(null);
+  jest.mocked(service.listTasks).mockResolvedValue([item]);
+  jest.mocked(taskEditQueue.list).mockResolvedValue([]);
+});
+
+it('queues a cached edit with its original revision without attempting a server write', async () => {
+  const onBack = jest.fn();
+  const cached = { ...item, etag: null, syncRevision: item.etag };
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={{ ...calendar, canWrite: false, cachedCanWrite: true }}
+      task={cached}
+      onBack={onBack}
+    />,
+  );
+  await fireEvent.changeText(await screen.findByLabelText('Title'), 'Buy oat milk');
+  expect(screen.queryByRole('button', { name: 'Repeat options' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Save offline' }));
+  expect(taskEditQueue.enqueue).toHaveBeenCalledWith(
+    session,
+    expect.objectContaining({ canWrite: true }),
+    expect.objectContaining({ etag: item.etag }),
+    { summary: 'Buy oat milk' },
+  );
+  expect(service.updateTask).not.toHaveBeenCalled();
+  expect(onBack).toHaveBeenCalled();
+});
+
+it('shows pending edits and retains the local payload when sync detects a conflict', async () => {
+  const edit = {
+    id: 1,
+    listUrl: calendar.url,
+    taskUrl: item.url,
+    baseEtag: item.etag,
+    conflicted: 0 as const,
+    payload: item.resource.serialize().replace('Buy milk', 'Buy oat milk'),
+  };
+  jest
+    .mocked(taskEditQueue.list)
+    .mockResolvedValueOnce([edit])
+    .mockResolvedValueOnce([{ ...edit, conflicted: 1 }]);
+  jest
+    .mocked(replayTaskEdits)
+    .mockResolvedValue({ status: 'conflict', applied: 0, pendingId: edit.id, error: new Error() });
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(await screen.findByText('Buy oat milk')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  expect(await screen.findByText(/Conflict ·/)).toBeOnTheScreen();
+  expect(screen.getByText('Buy oat milk')).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Sync pending edits' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Discard local edit' })).toBeOnTheScreen();
+});
+
+it('shows saved tasks while refreshing and uses a warning if Nextcloud is unreachable', async () => {
+  const cached = { ...item, etag: null };
+  jest.mocked(readCache.readTasks).mockResolvedValue([cached]);
+  let failRequest!: (error: Error) => void;
+  jest.mocked(service.listTasks).mockReturnValue(
+    new Promise((_, reject) => {
+      failRequest = reject;
+    }),
+  );
+  const onOpenTask = jest.fn();
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={calendar}
+      onBack={jest.fn()}
+      onOpenTask={onOpenTask}
+    />,
+  );
+  const open = await screen.findByRole('button', { name: 'Open Buy milk' });
+  expect(service.listTasks).toHaveBeenCalledWith(session, calendar, undefined, [cached]);
+  await fireEvent.press(open);
+  expect(onOpenTask).toHaveBeenCalledWith({ ...cached, syncRevision: null });
+  expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
+  failRequest(new service.CalDAVError('network', 'Network error: fetch failed'));
+  const warning = await screen.findByText(
+    'Couldn’t reach Nextcloud. Showing saved tasks. Sync any pending edits when connected.',
+  );
+  expect(warning).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByText(/fetch failed/)).toBeNull();
+  expect(open).toBeOnTheScreen();
+  expect(readCache.writeTasks).not.toHaveBeenCalled();
+});
+
+it('explains a connection failure when there is no saved snapshot', async () => {
+  jest
+    .mocked(service.listTasks)
+    .mockRejectedValue(new service.CalDAVError('timeout', 'Raw timeout'));
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/there are no saved tasks/);
+  expect(screen.queryByText('Raw timeout')).toBeNull();
+});
+
+it('does not show two warnings when both syncing and refreshing fail offline', async () => {
+  const edit = {
+    id: 1,
+    listUrl: calendar.url,
+    taskUrl: item.url,
+    baseEtag: item.etag,
+    conflicted: 0 as const,
+    payload: item.resource.serialize(),
+  };
+  const offline = new service.CalDAVError('network', 'Network error: fetch failed');
+  jest.mocked(taskEditQueue.list).mockResolvedValue([edit]);
+  jest
+    .mocked(replayTaskEdits)
+    .mockResolvedValue({ status: 'failed', applied: 0, pendingId: edit.id, error: offline });
+  jest.mocked(readCache.readTasks).mockResolvedValue([{ ...item, etag: null }]);
+  jest.mocked(service.listTasks).mockRejectedValue(offline);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await screen.findByText(/Showing saved tasks\. Sync any pending edits/);
+  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  expect(replayTaskEdits).toHaveBeenCalledWith(session);
+  expect(await screen.findAllByText(/Couldn’t reach Nextcloud/)).toHaveLength(1);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Saved on this device · not synced')).toBeOnTheScreen();
+  jest.mocked(service.listTasks).mockResolvedValue([item]);
+  jest.mocked(replayTaskEdits).mockResolvedValue({ status: 'complete', applied: 1 });
+  jest.mocked(taskEditQueue.list).mockResolvedValue([]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  expect(screen.queryByText(/Couldn’t reach Nextcloud/)).toBeNull();
+  expect(screen.queryByText('Pending edits (1)')).toBeNull();
+});
+
+it('preserves the last successful snapshot when a manual refresh fails', async () => {
+  let failRequest!: (error: Error) => void;
+  jest
+    .mocked(service.listTasks)
+    .mockResolvedValueOnce([item])
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failRequest = reject;
+      }),
+    );
+  const onOpenTask = jest.fn();
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={calendar}
+      onBack={jest.fn()}
+      onOpenTask={onOpenTask}
+    />,
+  );
+  const open = await screen.findByRole('button', { name: 'Open Buy milk' });
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh tasks' }));
+  expect(service.listTasks).toHaveBeenLastCalledWith(session, calendar, undefined, [
+    { ...item, etag: null, syncRevision: item.etag },
+  ]);
+  await fireEvent.press(open);
+  expect(onOpenTask).toHaveBeenCalledWith({ ...item, etag: null, syncRevision: item.etag });
+  failRequest(new Error('The server returned an incomplete task report.'));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/incomplete task report/);
+  expect(open).toBeOnTheScreen();
+  expect(readCache.writeTasks).toHaveBeenCalledTimes(1);
+});
+
+it('adds a task offline and shows it in pending changes without a network write', async () => {
+  const cached = { ...item, etag: null };
+  const offline = new service.CalDAVError('network', 'No connection');
+  jest.mocked(readCache.readTasks).mockResolvedValue([cached]);
+  jest.mocked(service.listTasks).mockRejectedValue(offline);
+  jest
+    .mocked(taskEditQueue.list)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([
+      {
+        id: 1,
+        listUrl: calendar.url,
+        taskUrl: `${calendar.url}mock-uid.ics`,
+        baseEtag: null,
+        conflicted: 0,
+        payload: item.resource.serialize().replace('Buy milk', 'Buy tea'),
+      },
+    ]);
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={{ ...calendar, canWrite: false, cachedCanWrite: true }}
+      onBack={jest.fn()}
+    />,
+  );
+  await screen.findByText(/Showing saved tasks\. Sync any pending edits/);
+  await fireEvent.changeText(screen.getByLabelText('New task title'), 'Buy tea');
+  await fireEvent.press(screen.getByRole('button', { name: 'Add task' }));
+  expect(taskEditQueue.enqueueCreation).toHaveBeenCalledWith(
+    session,
+    expect.objectContaining({ canWrite: true }),
+    'mock-uid',
+    'Buy tea',
+    expect.any(Date),
+  );
+  expect(service.createTask).not.toHaveBeenCalled();
+  expect(service.listTasks).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText('Buy tea')).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Sync pending changes' })).toBeOnTheScreen();
+  expect(screen.getByLabelText('New task title')).toHaveProp('value', '');
+});
+
+it('adds a task and reloads the list', async () => {
+  jest.mocked(service.createTask).mockResolvedValue(item.url);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await screen.findByRole('button', { name: 'Open Buy milk' });
+  await fireEvent.changeText(screen.getByLabelText('New task title'), '  New task  ');
+  await fireEvent.press(screen.getByRole('button', { name: 'Add task' }));
+  expect(service.createTask).toHaveBeenCalledWith(
+    session,
+    calendar,
+    'mock-uid',
+    'New task',
+    expect.any(Date),
+    undefined,
+  );
+  expect(service.listTasks).toHaveBeenCalledTimes(2);
+});
+
+it('edits changed fields only and requires a refresh after a conflict', async () => {
+  jest
+    .mocked(service.updateTask)
+    .mockRejectedValue(new service.CalDAVError('conflict', 'Refresh and try again.'));
+  const onBack = jest.fn();
+  const onEditorRefresh = jest.fn();
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={calendar}
+      task={item}
+      onBack={onBack}
+      onEditorRefresh={onEditorRefresh}
+    />,
+  );
+  await fireEvent.changeText(screen.getByLabelText('Notes'), 'One carton');
+  await fireEvent.press(screen.getByRole('button', { name: 'Save task' }));
+  expect(service.updateTask).toHaveBeenCalledWith(
+    session,
+    calendar,
+    item,
+    { notes: 'One carton' },
+    undefined,
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent('Refresh and try again.');
+  expect(screen.queryByRole('button', { name: 'Save task' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh tasks' }));
+  expect(onEditorRefresh).toHaveBeenCalledTimes(1);
+  expect(onBack).toHaveBeenCalledTimes(1);
+  expect(service.updateTask).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes tasks from a compact, labeled icon', async () => {
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await screen.findByRole('button', { name: 'Open Buy milk' });
+  const refresh = screen.getByRole('button', { name: 'Refresh tasks' });
+  expect(refresh).toHaveTextContent('↻');
+  expect(refresh).toHaveStyle({ width: 44, height: 44 });
+  expect(screen.queryByText('Refresh tasks')).toBeNull();
+  await fireEvent.press(refresh);
+  expect(service.listTasks).toHaveBeenCalledTimes(2);
+});
+
+it('opens a read-only list without offering writes', async () => {
+  const onOpenTask = jest.fn();
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={{ ...calendar, canWrite: false }}
+      onBack={jest.fn()}
+      onOpenTask={onOpenTask}
+    />,
+  );
+  expect(screen.queryByRole('button', { name: 'Add task' })).toBeNull();
+  const open = await screen.findByRole('button', { name: 'Open Buy milk' });
+  expect(screen.getByRole('checkbox', { name: 'Buy milk', checked: false })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Actions for Buy milk' })).toBeNull();
+  await fireEvent.press(open);
+  expect(onOpenTask).toHaveBeenCalledWith(item);
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={{ ...calendar, canWrite: false }}
+      task={item}
+      onBack={jest.fn()}
+    />,
+  );
+  expect(screen.getByText('Read-only task')).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Save task' })).toBeNull();
+});
+
+it('shows completion in the row and lets the circle complete or reopen the task', async () => {
+  const completedItem = {
+    ...item,
+    etag: '"2"',
+    resource: parseVTodoResource(
+      item.resource.serialize().replace('END:VTODO', 'STATUS:COMPLETED\r\nEND:VTODO'),
+    ),
+  };
+  jest.mocked(service.updateTask).mockResolvedValue(undefined);
+  jest
+    .mocked(service.listTasks)
+    .mockResolvedValueOnce([item])
+    .mockResolvedValueOnce([completedItem]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  const circle = await screen.findByRole('checkbox', { name: 'Complete Buy milk', checked: false });
+  expect(screen.getByText('Buy milk')).toHaveStyle({ textDecorationLine: 'none' });
+  expect(screen.queryByText('Open')).toBeNull();
+  await fireEvent.press(circle);
+  expect(service.updateTask).toHaveBeenCalledWith(
+    session,
+    calendar,
+    item,
+    { completed: true, at: expect.any(Date) },
+    undefined,
+  );
+  const separator = await screen.findByRole('button', {
+    name: 'Completed tasks (1)',
+    expanded: false,
+  });
+  expect(screen.queryByRole('checkbox', { name: 'Reopen Buy milk' })).toBeNull();
+  await fireEvent.press(separator);
+  const checkedCircle = screen.getByRole('checkbox', {
+    name: 'Reopen Buy milk',
+    checked: true,
+  });
+  expect(screen.getByText('Buy milk')).toHaveStyle({ textDecorationLine: 'line-through' });
+  expect(
+    screen.getByRole('button', { name: 'Completed tasks (1)', expanded: true }),
+  ).toBeOnTheScreen();
+  await fireEvent.press(checkedCircle);
+  expect(service.updateTask).toHaveBeenLastCalledWith(
+    session,
+    calendar,
+    completedItem,
+    { completed: false, at: expect.any(Date) },
+    undefined,
+  );
+  expect(
+    await screen.findByRole('checkbox', { name: 'Complete Buy milk', checked: false }),
+  ).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Completed tasks (1)' })).toBeNull();
+});
+
+it('starts with completed tasks collapsed and shows the chevron for the next action', async () => {
+  const done = {
+    ...item,
+    url: `${calendar.url}done.ics`,
+    resource: parseVTodoResource(
+      item.resource
+        .serialize()
+        .replace('UID:item', 'UID:done')
+        .replace('SUMMARY:Buy milk', 'SUMMARY:Buy bread\r\nSTATUS:COMPLETED'),
+    ),
+  };
+  jest.mocked(service.listTasks).mockResolvedValue([done, item]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+
+  const open = await screen.findByRole('button', { name: 'Open Buy milk' });
+  const collapsed = screen.getByRole('button', { name: 'Completed tasks (1)', expanded: false });
+  expect(collapsed).toHaveTextContent(/⌄$/);
+  expect(screen.queryByRole('button', { name: 'Open Buy bread' })).toBeNull();
+  await fireEvent.press(collapsed);
+  const separator = screen.getByRole('button', { name: 'Completed tasks (1)', expanded: true });
+  expect(separator).toHaveTextContent(/⌃$/);
+  const completed = screen.getByRole('button', { name: 'Open Buy bread' });
+  expect(screen.getAllByRole('button', { name: /^(Open Buy|Completed tasks)/ })).toEqual([
+    open,
+    separator,
+    completed,
+  ]);
+  await fireEvent.press(separator);
+  expect(screen.queryByRole('button', { name: 'Open Buy bread' })).toBeNull();
+  expect(open).toBeOnTheScreen();
+  expect(
+    screen.getByRole('button', { name: 'Completed tasks (1)', expanded: false }),
+  ).toHaveTextContent(/⌄$/);
+  expect(service.listTasks).toHaveBeenCalledTimes(1);
+});
+
+it('keeps deletion out of the row until the actions menu is opened', async () => {
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  const menu = await screen.findByRole('button', { name: 'Actions for Buy milk', expanded: false });
+  expect(screen.queryByRole('button', { name: 'Delete Buy milk' })).toBeNull();
+  await fireEvent.press(menu);
+  expect(screen.getByRole('button', { name: 'Delete Buy milk' })).toBeOnTheScreen();
+});

@@ -241,7 +241,12 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
 - **PR 3.1 — SQLite schema/migrations:** persistent lists/tasks, IDs, revisions/ETags, sharing state, sync cursor, pending operations.
 - **PR 3.2 — Offline-first repository/UI:** read and edit cached lists and tasks without internet; local changes immediately visible.
 - **PR 3.3 — Synchronization engine:** full/incremental CalDAV sync, sync tokens where supported, ETags, remote deletion, invalid-token recovery, deduplication and retry/backoff, prevent concurrent sync runs.
+  - **First slice (#67):** batch full task downloads and reuse saved bodies with matching strong ETags; replace snapshots only after complete refreshes.
+  - **Startup refresh (#60):** warm readable task lists while the overview remains usable. Foreground only, with task navigation taking priority. Sync tokens remain separate.
 - **PR 3.4 — Mutation queue and conflict resolution:** queued offline changes, conditional writes, no silent overwrites, deterministic conflict tests and recovery.
+  - **First slice (#77):** persist and replay basic task edits using their original strong ETags.
+  - **Editor and queue UI (#79):** save basic edits offline, sync explicitly, and review or discard conflicting local edits. Automatic sync, merge resolution, and offline delete remain separate.
+  - **Offline creation (#88):** add tasks to previously loaded writable lists, with a stable UID and a create-only precondition on replay.
 - **PR 3.5 — Local notification scheduling:** Expo Notifications, permissions, add/update/cancel/reschedule reminders, airplane mode, restart reconciliation. Distinguish due dates from actual reminder/`VALARM` semantics; document timezone and iOS limits.
 - **PR 3.6 — Offline and resilience testing:** airplane-mode and reconnect tests, process restart, conflict and failure injection. Real-device results documented.
 
