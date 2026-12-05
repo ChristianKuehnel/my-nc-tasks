@@ -481,18 +481,25 @@ describe('task CRUD', () => {
   });
 
   it('does not retry a stale delete', async () => {
-    const fetchImpl = jest.fn().mockResolvedValue(new Response(null, { status: 412 }));
+    const fetchImpl = snapshot().mockResolvedValueOnce(new Response(null, { status: 412 }));
     await expect(deleteTask(credentials, calendar, task, { fetchImpl })).rejects.toMatchObject({
       code: 'conflict',
     });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(fetchImpl).toHaveBeenCalledWith(
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
       url,
       expect.objectContaining({
         method: 'DELETE',
         headers: expect.objectContaining({ 'If-Match': '"one"' }),
       }),
     );
+  });
+
+  it('does not delete a task with linked subtasks', async () => {
+    const fetchImpl = snapshot(source, source.replace('UID:task', 'UID:child\r\nRELATED-TO:task'));
+    await expect(deleteTask(credentials, calendar, task, { fetchImpl })).rejects.toThrow(/detach/i);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('surfaces server-side write denial', async () => {

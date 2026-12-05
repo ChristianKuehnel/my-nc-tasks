@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import {
@@ -31,6 +32,7 @@ export function TaskEditor({
   onClose,
   onSave,
   onRepeat,
+  parentPicker,
 }: {
   task: DavTask;
   writable: boolean;
@@ -39,6 +41,7 @@ export function TaskEditor({
   onClose: () => void;
   onSave: (change: TaskMetadataChange) => void;
   onRepeat: (rule: SimpleTaskRecurrence | null) => void;
+  parentPicker?: ReactNode;
 }) {
   const colors = useAuthColors();
   const entry =
@@ -151,6 +154,7 @@ export function TaskEditor({
             )}
           </>
         )}
+      {!dirty && parentPicker}
       <TaskButton label="Close task" disabled={busy} onPress={onClose} />
     </View>
   );

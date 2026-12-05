@@ -26,6 +26,7 @@ jest.mock('@/services/caldav', () => ({
   createTask: jest.fn(),
   updateTask: jest.fn(),
   updateTaskRecurrence: jest.fn(),
+  setTaskParent: jest.fn(),
 }));
 
 const session = { serverUrl: 'https://example.test', loginName: 'user', appPassword: 'mock' };
@@ -251,6 +252,73 @@ it('adds a task offline and shows it in pending changes without a network write'
   expect(await screen.findByText('Buy tea')).toBeOnTheScreen();
   expect(screen.getByRole('button', { name: 'Sync pending changes' })).toBeOnTheScreen();
   expect(screen.getByLabelText('New task title')).toHaveProp('value', '');
+});
+
+const child = {
+  ...item,
+  url: `${calendar.url}child.ics`,
+  resource: parseVTodoResource(
+    item.resource
+      .serialize()
+      .replace('UID:item', 'UID:child\r\nRELATED-TO:item')
+      .replace('Buy milk', 'Buy oat milk'),
+  ),
+};
+
+it('leaves tasks with cyclic parent links visible at the top level', async () => {
+  const cyclic = {
+    ...item,
+    resource: parseVTodoResource(
+      item.resource.serialize().replace('UID:item', 'UID:item\r\nRELATED-TO:child'),
+    ),
+  };
+  jest.mocked(service.listTasks).mockResolvedValue([cyclic, child]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(await screen.findByRole('button', { name: 'Open Buy milk' })).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Open Buy oat milk' })).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: /Hide subtasks/ })).toBeNull();
+});
+
+it('keeps an open subtask visible under a completed parent and lets the group collapse', async () => {
+  const parent = {
+    ...item,
+    resource: parseVTodoResource(
+      item.resource.serialize().replace('UID:item', 'UID:item\r\nSTATUS:COMPLETED'),
+    ),
+  };
+  jest.mocked(service.listTasks).mockResolvedValue([child, parent]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  const disclosure = await screen.findByRole('button', {
+    name: 'Hide subtasks for Buy milk, 0 of 1 done',
+    expanded: true,
+  });
+  expect(screen.getByRole('button', { name: 'Open Buy oat milk' })).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Actions for Buy milk' })).toBeNull();
+  await fireEvent.press(disclosure);
+  expect(screen.queryByRole('button', { name: 'Open Buy oat milk' })).toBeNull();
+  await fireEvent.press(
+    screen.getByRole('button', {
+      name: 'Show subtasks for Buy milk, 0 of 1 done',
+      expanded: false,
+    }),
+  );
+  expect(screen.getByRole('button', { name: 'Open Buy oat milk' })).toBeOnTheScreen();
+});
+
+it('excludes descendants from parent choices and can detach an existing subtask', async () => {
+  const onBack = jest.fn();
+  jest.mocked(service.listTasks).mockResolvedValue([item, child]);
+  const props = { session, calendar, onBack };
+  const view = await render(<TasksScreen {...props} task={item} key="parent" />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Parent task' }));
+  expect(await screen.findByRole('button', { name: 'No parent' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Buy oat milk' })).toBeNull();
+  await view.rerender(<TasksScreen {...props} task={child} key="child" />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Parent task' }));
+  expect(await screen.findByRole('button', { name: 'Buy milk · current parent' })).toBeDisabled();
+  await fireEvent.press(screen.getByRole('button', { name: 'No parent' }));
+  expect(service.setTaskParent).toHaveBeenCalledWith(session, calendar, child, null, undefined);
+  expect(onBack).toHaveBeenCalled();
 });
 
 it('adds a task and reloads the list', async () => {
