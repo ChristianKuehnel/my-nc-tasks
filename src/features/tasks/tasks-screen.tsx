@@ -18,6 +18,7 @@ import {
   deleteTask,
   listTasks,
   readTaskRecurrence,
+  setTaskParent,
   updateTask,
   updateTaskRecurrence,
   type CalDAVCalendar,
@@ -35,6 +36,9 @@ import { TaskButton, TaskField } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
 import { PendingTaskEdits } from './pending-task-edits';
+import { supportsParentLink, taskHierarchy } from './task-hierarchy';
+import { taskEntry } from './smart-views';
+import { TaskParentPicker } from './task-parent-picker';
 
 function TaskRow({
   name,
@@ -44,6 +48,7 @@ function TaskRow({
   onOpen,
   onToggle,
   onDelete,
+  subtasks,
 }: {
   name: string;
   due?: string;
@@ -52,6 +57,7 @@ function TaskRow({
   onOpen: () => void;
   onToggle?: () => void;
   onDelete?: () => void;
+  subtasks?: { expanded: boolean; done: number; total: number; toggle: () => void };
 }) {
   const colors = useAuthColors();
   const [expanded, setExpanded] = useState(false);
@@ -107,6 +113,19 @@ function TaskRow({
           </Text>
           {due && <Text style={{ color: colors.muted, fontSize: 13 }}>Due {due}</Text>}
         </Pressable>
+        {subtasks && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${subtasks.expanded ? 'Hide' : 'Show'} subtasks for ${name}, ${subtasks.done} of ${subtasks.total} done`}
+            accessibilityState={{ expanded: subtasks.expanded }}
+            onPress={subtasks.toggle}
+            style={rowStyles.iconTarget}
+          >
+            <Text style={{ color: colors.action }}>
+              {subtasks.done}/{subtasks.total} {subtasks.expanded ? '⌄' : '›'}
+            </Text>
+          </Pressable>
+        )}
         {canDelete && (
           <Pressable
             accessibilityRole="button"
@@ -185,6 +204,7 @@ export function TasksScreen({
   const colors = useAuthColors();
   const [tasks, setTasks] = useState<DavTask[] | null>(null);
   const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(!selected);
   const [notice, setNotice] = useState<TaskNotice | null>(null);
@@ -420,10 +440,25 @@ export function TasksScreen({
   const addDisabled = busy || (!canWrite && !canAddLocally) || edits === null;
   const openRows: ReactElement[] = [];
   const completedRows: ReactElement[] = [];
-  for (const item of tasks ?? []) {
-    const entry =
-      item.resource.occurrences.find(({ recurrenceId }) => recurrenceId === null) ??
-      item.resource.occurrences[0];
+  const hierarchy = taskHierarchy(tasks ?? []);
+  const completedCount = (tasks?.length ?? 0) - hierarchy.active.size;
+  const stack = hierarchy.roots
+    .map((item) => ({
+      item,
+      depth: 0,
+      active: hierarchy.active.has(item),
+    }))
+    .reverse();
+  while (stack.length) {
+    const { item, depth, active } = stack.pop()!;
+    const entry = taskEntry(item);
+    const children = hierarchy.children.get(item) ?? [];
+    const expanded = !collapsed.has(item.url);
+    if (expanded) {
+      for (let i = children.length - 1; i >= 0; i--) {
+        stack.push({ item: children[i], depth: depth + 1, active });
+      }
+    }
     const name = entry.summary || 'Untitled task';
     const recurrence = readTaskRecurrence(item.resource.serialize());
     const basic =
@@ -433,46 +468,66 @@ export function TasksScreen({
       !!item.etag &&
       !item.etag.startsWith('W/') &&
       (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
-    const rows = entry.completed ? completedRows : openRows;
+    const rows = active ? openRows : completedRows;
     rows.push(
-      <TaskRow
-        key={item.url}
-        name={name}
-        busy={busy && !stale}
-        completed={entry.completed}
-        onOpen={() => {
-          const saved: SavedTask = { ...item, etag: null, syncRevision: comparisonRevision(item) };
-          onOpenTask?.(stale || calendar.cachedCanWrite ? saved : item);
-        }}
-        due={entry.due?.value}
-        onToggle={
-          basic
-            ? () =>
-                void run(() =>
-                  updateTask(
-                    session,
-                    calendar,
-                    item,
-                    { completed: !entry.completed, at: new Date() },
-                    options,
-                  ),
-                )
-            : undefined
-        }
-        onDelete={
-          basic
-            ? () =>
-                Alert.alert('Delete task?', `Remove “${name}” from this list?`, [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Delete',
-                    style: 'destructive',
-                    onPress: () => void run(() => deleteTask(session, calendar, item, options)),
-                  },
-                ])
-            : undefined
-        }
-      />,
+      <View key={item.url} style={{ marginStart: Math.min(depth, 4) * 16 }}>
+        <TaskRow
+          subtasks={
+            children.length
+              ? {
+                  expanded,
+                  total: children.length,
+                  done: children.filter((child) => taskEntry(child).completed).length,
+                  toggle: () =>
+                    setCollapsed((previous) => {
+                      const next = new Set(previous);
+                      if (!next.delete(item.url)) next.add(item.url);
+                      return next;
+                    }),
+                }
+              : undefined
+          }
+          name={name}
+          busy={busy && !stale}
+          completed={entry.completed}
+          onOpen={() => {
+            const saved: SavedTask = {
+              ...item,
+              etag: null,
+              syncRevision: comparisonRevision(item),
+            };
+            onOpenTask?.(stale || calendar.cachedCanWrite ? saved : item);
+          }}
+          due={entry.due?.value}
+          onToggle={
+            basic
+              ? () =>
+                  void run(() =>
+                    updateTask(
+                      session,
+                      calendar,
+                      item,
+                      { completed: !entry.completed, at: new Date() },
+                      options,
+                    ),
+                  )
+              : undefined
+          }
+          onDelete={
+            basic && children.length === 0
+              ? () =>
+                  Alert.alert('Delete task?', `Remove “${name}” from this list?`, [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Delete',
+                      style: 'destructive',
+                      onPress: () => void run(() => deleteTask(session, calendar, item, options)),
+                    },
+                  ])
+              : undefined
+          }
+        />
+      </View>,
     );
   }
 
@@ -551,6 +606,20 @@ export function TasksScreen({
               offline={!onlineEdit}
               busy={busy}
               onClose={back}
+              parentPicker={
+                eligible &&
+                onlineEdit &&
+                supportsParentLink(selected) && (
+                  <TaskParentPicker
+                    task={selected}
+                    busy={busy}
+                    load={() => listTasks(session, calendar, options)}
+                    onSelect={(uid) =>
+                      void run(() => setTaskParent(session, calendar, selected, uid, options))
+                    }
+                  />
+                )
+              }
               onSave={(change) => void saveEdit(change)}
               onRepeat={(rule) =>
                 void run(() => updateTaskRecurrence(session, calendar, selected, rule, options))
@@ -570,7 +639,7 @@ export function TasksScreen({
               )}
               {tasks?.length === 0 && <Text style={{ color: colors.muted }}>No tasks yet.</Text>}
               <View>{openRows}</View>
-              {completedRows.length > 0 && (
+              {completedCount > 0 && (
                 <>
                   {openRows.length === 0 && (
                     <Text style={{ color: colors.muted }}>No open tasks.</Text>
@@ -578,7 +647,7 @@ export function TasksScreen({
                   <View>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Completed tasks (${completedRows.length})`}
+                      accessibilityLabel={`Completed tasks (${completedCount})`}
                       accessibilityState={{ expanded: completedExpanded }}
                       onPress={() => setCompletedExpanded((expanded) => !expanded)}
                       style={[
@@ -587,7 +656,7 @@ export function TasksScreen({
                       ]}
                     >
                       <Text style={{ color: colors.text, fontWeight: '600' }}>
-                        Completed ({completedRows.length})
+                        Completed ({completedCount})
                       </Text>
                       <Text style={{ color: colors.muted }}>{completedExpanded ? '⌃' : '⌄'}</Text>
                     </Pressable>

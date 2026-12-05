@@ -331,14 +331,25 @@ export async function deleteTask(
   task: DavTask,
   deps: MutationDeps = {},
 ): Promise<void> {
-  requireAccess(calendar, true);
-  assertSingleTask(task.resource.serialize());
+  const { current, tasks, etag } = await hierarchySnapshot(credentials, calendar, task, deps);
+  const [uid] = taskUids(current);
+  if (
+    tasks.some(
+      (item) =>
+        item !== current &&
+        item.resource.occurrences.some(({ relationships }) =>
+          relationships.some((link) => link.type === 'PARENT' && link.uid === uid),
+        ),
+    )
+  ) {
+    throw new CalDAVError('bad_request', 'Detach or move this task’s subtasks before deleting it.');
+  }
   const { status } = await webdavRequest({
     ...deps,
     credentials,
     method: 'DELETE',
-    url: taskUrl(calendar, task.url),
-    headers: { 'If-Match': strongEtag(task.etag) },
+    url: current.url,
+    headers: { 'If-Match': etag },
   });
   requireMutationStatus(status);
 }
@@ -374,6 +385,7 @@ async function hierarchySnapshot(
   requireAccess(calendar, true);
   const url = taskUrl(calendar, task.url);
   const etag = strongEtag(task.etag);
+  assertSingleTask(task.resource.serialize());
   const tasks = await listTasks(credentials, calendar, deps);
   const current = tasks.find((item) => item.url === url);
   if (!current || current.etag !== etag) {

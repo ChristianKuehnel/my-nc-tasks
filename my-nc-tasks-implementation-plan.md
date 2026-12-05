@@ -230,6 +230,7 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
 - **PR 2.2 — Basic task CRUD:** create, read, edit, complete/reopen, delete; conditional writes and permission handling.
 - **PR 2.3 — Task metadata:** title, notes/description, due/start dates and times, priority, completion.
 - **PR 2.4 — Subtasks and task moves:** VTODO hierarchy, moving across writable lists, preserving relationships.
+  - **Subtask UI (#97):** show existing hierarchy and set or clear a same-list parent. Direct subtask creation, gestures, and subtree moves are follow-ups.
 - **PR 2.5 — Recurrence:** edit recurrence where safely supported; preserve unsupported rules, avoid corrupting existing series.
 - **PR 2.6 — Reminders-inspired list/task UI:** accessible navigation, quick add, editor, completion/swipe actions, light/dark themes; do not copy Apple assets.
 - **PR 2.7 — Smart views and sorting:** Today, Scheduled, All, Important; these are derived local filters, not new Nextcloud calendars.

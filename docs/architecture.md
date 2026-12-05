@@ -350,11 +350,18 @@ ancestors, ambiguous links, and cycles in the current list before a
 conditional write. Ancestor checks are snapshots, not a server-side
 transaction across resources.
 
+The task list displays resolved same-list links as indented, collapsible
+rows. A completed parent stays visible if a descendant is open. Invalid
+links do not hide tasks. The editor offers **Parent task** and
+**No parent** for supported online tasks. Completion changes only the
+selected task. Deletion checks the current list for incoming parent
+links before sending the conditional DELETE; this check is not atomic.
+
 Cross-list moves use one same-server WebDAV `MOVE`, with `If-Match` and
 `Overwrite: F`; there is no copy/delete fallback. Moves currently accept
 only non-recurring tasks with no outgoing links or incoming links visible
 in the source list. This avoids splitting known relationships. Moves of
-entire subtrees, cross-list link discovery, and the task UI are out of
+entire subtrees, cross-list link discovery, and the move UI are out of
 scope. Destination UID collisions are checked before the move; the
 server is authoritative for concurrent writes and permissions.
 
@@ -386,8 +393,7 @@ first; completed tasks sit below a separator with a count and are collapsed by d
 Completed titles are
 struck through. A swipe or the row's menu reveals Delete. Writes reload server state.
 An error blocks further mutations until refresh, avoiding retries with
-an old ETag. Hierarchy and moves remain service APIs; smart views and
-offline editing are separate work.
+an old ETag. Cross-list moves remain a service API.
 
 ## Smart views and sorting (Phase 2.7)
 

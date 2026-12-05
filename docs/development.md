@@ -150,6 +150,16 @@ Use the circular-arrow icon beside the list title to refresh its tasks.
    the list overview. Neither swipe should reveal **Connected**, even
    while the screen is sliding. A third swipe returns to **Connected**.
 
+### Subtasks on iPhone (#97)
+
+In a disposable writable list, create two tasks, open one, and choose
+the other under **Parent task**. Verify that the list indents the child,
+the chevron toggles its visibility, and completing the parent leaves
+the child open. Verify the parent has no Delete action with a child
+attached. In the child editor choose **No parent** and confirm the task
+returns to the top level. Compare the relationship in Nextcloud Tasks.
+Hierarchy changes are online only.
+
 ### Phase 2.7: smart views on iPhone
 
 From **Task lists**, open Today, Scheduled, All, and Important. Using two
