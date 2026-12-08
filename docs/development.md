@@ -170,6 +170,9 @@ task above it in the same section. Verify nothing moves until you tap
 **Indent**, then use **Outdent** to move it back. Try the same actions
 via **⋯**, check that swiping left reveals **Delete** where allowed,
 and verify the iPhone's left-edge back gesture still works.
+With two subtasks under one parent (#104), swipe right on the second
+subtask. Both **Indent** and **Outdent** should appear. Tap **Indent**:
+it should become a child of the first subtask.
 
 ### Phase 2.7: smart views on iPhone
 

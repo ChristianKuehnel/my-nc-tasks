@@ -50,7 +50,7 @@ function TaskRow({
   onToggle,
   onDelete,
   subtasks,
-  hierarchyAction,
+  hierarchyActions = [],
 }: {
   name: string;
   due?: string;
@@ -60,12 +60,12 @@ function TaskRow({
   onToggle?: () => void;
   onDelete?: () => void;
   subtasks?: { expanded: boolean; done: number; total: number; toggle: () => void };
-  hierarchyAction?: { label: string; onPress: () => void };
+  hierarchyActions?: readonly { label: string; onPress: () => void }[];
 }) {
   const colors = useAuthColors();
   const [menu, setMenu] = useState<'all' | 'delete' | 'hierarchy' | null>(null);
   const canDelete = !!onDelete;
-  const canOrganize = !!hierarchyAction;
+  const canOrganize = hierarchyActions.length > 0;
   const expanded =
     (canDelete && (menu === 'all' || menu === 'delete')) ||
     (canOrganize && (menu === 'all' || menu === 'hierarchy'));
@@ -151,13 +151,15 @@ function TaskRow({
       </View>
       {expanded && (
         <View style={rowStyles.actions}>
-          {hierarchyAction && menu !== 'delete' && (
-            <TaskButton
-              label={`${hierarchyAction.label} ${name}`}
-              disabled={busy}
-              onPress={hierarchyAction.onPress}
-            />
-          )}
+          {menu !== 'delete' &&
+            hierarchyActions.map((action) => (
+              <TaskButton
+                key={action.label}
+                label={`${action.label} ${name}`}
+                disabled={busy}
+                onPress={action.onPress}
+              />
+            ))}
           {onDelete && menu !== 'hierarchy' && (
             <TaskButton label={`Delete ${name}`} disabled={busy} onPress={onDelete} />
           )}
@@ -489,30 +491,32 @@ export function TasksScreen({
       !item.etag.startsWith('W/') &&
       (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
     const rows = active ? openRows : completedRows;
-    const hierarchyAction = basic ? hierarchyActions.get(item) : undefined;
     rows.push(
       <View key={item.url} style={{ marginStart: Math.min(depth, 4) * 16 }}>
         <TaskRow
-          hierarchyAction={
-            hierarchyAction && {
-              label: hierarchyAction.label,
-              onPress: () =>
-                void run(
-                  () => setTaskParent(session, calendar, item, hierarchyAction.parentUid, options),
-                  () => {
-                    if (hierarchyAction.parentUid === null) return;
-                    const parent = tasks?.find(
-                      (task) => taskEntry(task).uid === hierarchyAction.parentUid,
-                    );
-                    if (parent)
-                      setCollapsed((previous) => {
-                        const next = new Set(previous);
-                        next.delete(parent.url);
-                        return next;
-                      });
-                  },
-                ),
-            }
+          hierarchyActions={
+            basic
+              ? hierarchyActions.get(item)?.map((hierarchyAction) => ({
+                  label: hierarchyAction.label,
+                  onPress: () =>
+                    void run(
+                      () =>
+                        setTaskParent(session, calendar, item, hierarchyAction.parentUid, options),
+                      () => {
+                        if (hierarchyAction.parentUid === null) return;
+                        const parent = tasks?.find(
+                          (task) => taskEntry(task).uid === hierarchyAction.parentUid,
+                        );
+                        if (parent)
+                          setCollapsed((previous) => {
+                            const next = new Set(previous);
+                            next.delete(parent.url);
+                            return next;
+                          });
+                      },
+                    ),
+                }))
+              : undefined
           }
           subtasks={
             children.length

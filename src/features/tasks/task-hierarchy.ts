@@ -63,27 +63,36 @@ export function taskHierarchy(tasks: readonly DavTask[]) {
 }
 
 export function rowHierarchyActions(hierarchy: ReturnType<typeof taskHierarchy>) {
-  const actions = new Map<DavTask, { label: 'Indent' | 'Outdent'; parentUid: string | null }>();
+  const actions = new Map<DavTask, { label: 'Indent' | 'Outdent'; parentUid: string | null }[]>();
+  function add(task: DavTask, label: 'Indent' | 'Outdent', parentUid: string | null) {
+    const existing = actions.get(task);
+    if (existing) existing.push({ label, parentUid });
+    else actions.set(task, [{ label, parentUid }]);
+  }
   const uidCounts = new Map<string, number>();
   for (const task of [...hierarchy.roots, ...hierarchy.parents.keys()]) {
     const { uid } = taskEntry(task);
     uidCounts.set(uid, (uidCounts.get(uid) ?? 0) + 1);
   }
-  for (const roots of [
+  for (const siblings of [
     hierarchy.roots.filter((task) => hierarchy.active.has(task)),
     hierarchy.roots.filter((task) => !hierarchy.active.has(task)),
+    ...hierarchy.children.values(),
   ]) {
-    for (let i = 1; i < roots.length; i++) {
-      const task = roots[i];
-      const previous = roots[i - 1];
-      const { uid, relationships } = taskEntry(previous);
+    for (let i = 1; i < siblings.length; i++) {
+      const task = siblings[i];
+      const previous = siblings[i - 1];
+      const { uid } = taskEntry(previous);
+      const parent = hierarchy.parents.get(task);
       if (
+        uidCounts.get(taskEntry(task).uid) === 1 &&
         uidCounts.get(uid) === 1 &&
         supportsParentLink(previous) &&
-        !relationships.some(({ type }) => type === 'PARENT') &&
-        !taskEntry(task).relationships.some(({ type }) => type === 'PARENT')
+        (parent !== undefined ||
+          (!taskEntry(previous).relationships.some(({ type }) => type === 'PARENT') &&
+            !taskEntry(task).relationships.some(({ type }) => type === 'PARENT')))
       ) {
-        actions.set(task, { label: 'Indent', parentUid: uid });
+        add(task, 'Indent', uid);
       }
     }
   }
@@ -91,10 +100,7 @@ export function rowHierarchyActions(hierarchy: ReturnType<typeof taskHierarchy>)
     const grandparent = hierarchy.parents.get(parent);
     if (!grandparent && taskEntry(parent).relationships.some(({ type }) => type === 'PARENT'))
       continue;
-    actions.set(task, {
-      label: 'Outdent',
-      parentUid: grandparent ? taskEntry(grandparent).uid : null,
-    });
+    add(task, 'Outdent', grandparent ? taskEntry(grandparent).uid : null);
   }
   return actions;
 }

@@ -558,6 +558,34 @@ it('indents a top-level task under the preceding top-level task from the row men
   ).toBeOnTheScreen();
 });
 
+it('offers both actions on a subtask with a preceding sibling, and indents under that sibling', async () => {
+  const sibling = {
+    ...child,
+    url: `${calendar.url}sibling.ics`,
+    resource: parseVTodoResource(
+      child.resource
+        .serialize()
+        .replace('UID:child', 'UID:sibling')
+        .replace('Buy oat milk', 'Buy tea'),
+    ),
+  };
+  jest.mocked(service.listTasks).mockResolvedValue([item, child, sibling]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Actions for Buy oat milk' }));
+  expect(screen.queryByRole('button', { name: 'Indent Buy oat milk' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Outdent Buy oat milk' })).toBeOnTheScreen();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Actions for Buy tea' }));
+  expect(screen.getByRole('button', { name: 'Outdent Buy tea' })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Indent Buy tea' }));
+  expect(service.setTaskParent).toHaveBeenCalledWith(
+    session,
+    calendar,
+    sibling,
+    'child',
+    undefined,
+  );
+});
+
 it('outdents a nested task one level, preserving its own children', async () => {
   const grandchild = {
     ...child,
