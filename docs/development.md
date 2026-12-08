@@ -165,6 +165,12 @@ parent, choose **Add subtask**, enter a title, and tap **Save subtask**.
 Verify that it appears under the parent in the app and in Nextcloud
 Tasks without using the parent picker.
 
+For row shortcuts (#102), swipe right on a top-level task that has a
+task above it in the same section. Verify nothing moves until you tap
+**Indent**, then use **Outdent** to move it back. Try the same actions
+via **⋯**, check that swiping left reveals **Delete** where allowed,
+and verify the iPhone's left-edge back gesture still works.
+
 ### Phase 2.7: smart views on iPhone
 
 From **Task lists**, open Today, Scheduled, All, and Important. Using two

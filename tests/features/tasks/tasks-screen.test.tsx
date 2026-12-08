@@ -533,3 +533,52 @@ it('keeps deletion out of the row until the actions menu is opened', async () =>
   await fireEvent.press(menu);
   expect(screen.getByRole('button', { name: 'Delete Buy milk' })).toBeOnTheScreen();
 });
+
+it('indents a top-level task under the preceding top-level task from the row menu', async () => {
+  const topLevel = {
+    ...child,
+    resource: parseVTodoResource(child.resource.serialize().replace('RELATED-TO:item\r\n', '')),
+  };
+  jest
+    .mocked(service.listTasks)
+    .mockResolvedValueOnce([item, topLevel])
+    .mockResolvedValue([item, child]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Actions for Buy oat milk' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Indent Buy oat milk' }));
+  expect(service.setTaskParent).toHaveBeenCalledWith(
+    session,
+    calendar,
+    topLevel,
+    'item',
+    undefined,
+  );
+  expect(
+    await screen.findByRole('button', { name: /Hide subtasks for Buy milk/ }),
+  ).toBeOnTheScreen();
+});
+
+it('outdents a nested task one level, preserving its own children', async () => {
+  const grandchild = {
+    ...child,
+    url: `${calendar.url}grandchild.ics`,
+    resource: parseVTodoResource(
+      child.resource
+        .serialize()
+        .replace('UID:child', 'UID:grandchild')
+        .replace('RELATED-TO:item', 'RELATED-TO:child')
+        .replace('Buy oat milk', 'Buy tea'),
+    ),
+  };
+  jest.mocked(service.listTasks).mockResolvedValue([item, child, grandchild]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Actions for Buy tea' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Outdent Buy tea' }));
+  expect(service.setTaskParent).toHaveBeenCalledWith(
+    session,
+    calendar,
+    grandchild,
+    'item',
+    undefined,
+  );
+});

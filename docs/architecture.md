@@ -359,6 +359,10 @@ links before sending the conditional DELETE; this check is not atomic.
 **Add subtask** checks the parent revision and ancestor links, then makes
 one create-only PUT with the parent link already in the child VTODO.
 The parent check and child creation are not atomic across resources.
+Right swipe or the row menu exposes **Indent** for a top-level task with
+an eligible preceding top-level task in the same section. **Outdent**
+promotes a subtask one level. Both use the same conditional parent edit
+as the picker and keep descendants attached to the moved task.
 
 Cross-list moves use one same-server WebDAV `MOVE`, with `If-Match` and
 `Overwrite: F`; there is no copy/delete fallback. Moves currently accept

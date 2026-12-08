@@ -37,7 +37,7 @@ import { TaskButton, TaskField } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
 import { PendingTaskEdits } from './pending-task-edits';
-import { supportsParentLink, taskHierarchy } from './task-hierarchy';
+import { rowHierarchyActions, supportsParentLink, taskHierarchy } from './task-hierarchy';
 import { taskEntry } from './smart-views';
 import { TaskParentPicker } from './task-parent-picker';
 
@@ -50,6 +50,7 @@ function TaskRow({
   onToggle,
   onDelete,
   subtasks,
+  hierarchyAction,
 }: {
   name: string;
   due?: string;
@@ -59,16 +60,24 @@ function TaskRow({
   onToggle?: () => void;
   onDelete?: () => void;
   subtasks?: { expanded: boolean; done: number; total: number; toggle: () => void };
+  hierarchyAction?: { label: string; onPress: () => void };
 }) {
   const colors = useAuthColors();
-  const [expanded, setExpanded] = useState(false);
+  const [menu, setMenu] = useState<'all' | 'delete' | 'hierarchy' | null>(null);
   const canDelete = !!onDelete;
+  const canOrganize = !!hierarchyAction;
+  const expanded =
+    (canDelete && (menu === 'all' || menu === 'delete')) ||
+    (canOrganize && (menu === 'all' || menu === 'hierarchy'));
   const swipe = PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (_, { dx, dy }) =>
-      canDelete && !busy && Math.abs(dx) > 24 && Math.abs(dx) > 2 * Math.abs(dy),
+    onMoveShouldSetPanResponderCapture: (_, { dx, dy, moveX }) =>
+      !busy &&
+      Math.abs(dx) > 24 &&
+      Math.abs(dx) > 2 * Math.abs(dy) &&
+      (dx > 0 ? moveX - dx > 24 && (canOrganize || expanded) : canDelete || expanded),
     onPanResponderRelease: (_, { dx }) => {
-      if (dx < -44) setExpanded(true);
-      if (dx > 44) setExpanded(false);
+      if (dx < -44) setMenu(canDelete ? 'delete' : null);
+      if (dx > 44) setMenu(canOrganize ? 'hierarchy' : null);
     },
   });
   return (
@@ -127,22 +136,31 @@ function TaskRow({
             </Text>
           </Pressable>
         )}
-        {canDelete && (
+        {(canDelete || canOrganize) && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${expanded ? 'Hide actions for' : 'Actions for'} ${name}`}
             accessibilityState={{ expanded }}
             disabled={busy}
-            onPress={() => setExpanded(!expanded)}
+            onPress={() => setMenu(expanded ? null : 'all')}
             style={rowStyles.iconTarget}
           >
             <Text style={{ color: colors.text, fontSize: 22 }}>⋯</Text>
           </Pressable>
         )}
       </View>
-      {canDelete && expanded && (
+      {expanded && (
         <View style={rowStyles.actions}>
-          <TaskButton label={`Delete ${name}`} disabled={busy} onPress={onDelete} />
+          {hierarchyAction && menu !== 'delete' && (
+            <TaskButton
+              label={`${hierarchyAction.label} ${name}`}
+              disabled={busy}
+              onPress={hierarchyAction.onPress}
+            />
+          )}
+          {onDelete && menu !== 'hierarchy' && (
+            <TaskButton label={`Delete ${name}`} disabled={busy} onPress={onDelete} />
+          )}
         </View>
       )}
     </View>
@@ -442,6 +460,7 @@ export function TasksScreen({
   const openRows: ReactElement[] = [];
   const completedRows: ReactElement[] = [];
   const hierarchy = taskHierarchy(tasks ?? []);
+  const hierarchyActions = rowHierarchyActions(hierarchy);
   const completedCount = (tasks?.length ?? 0) - hierarchy.active.size;
   const stack = hierarchy.roots
     .map((item) => ({
@@ -470,9 +489,31 @@ export function TasksScreen({
       !item.etag.startsWith('W/') &&
       (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
     const rows = active ? openRows : completedRows;
+    const hierarchyAction = basic ? hierarchyActions.get(item) : undefined;
     rows.push(
       <View key={item.url} style={{ marginStart: Math.min(depth, 4) * 16 }}>
         <TaskRow
+          hierarchyAction={
+            hierarchyAction && {
+              label: hierarchyAction.label,
+              onPress: () =>
+                void run(
+                  () => setTaskParent(session, calendar, item, hierarchyAction.parentUid, options),
+                  () => {
+                    if (hierarchyAction.parentUid === null) return;
+                    const parent = tasks?.find(
+                      (task) => taskEntry(task).uid === hierarchyAction.parentUid,
+                    );
+                    if (parent)
+                      setCollapsed((previous) => {
+                        const next = new Set(previous);
+                        next.delete(parent.url);
+                        return next;
+                      });
+                  },
+                ),
+            }
+          }
           subtasks={
             children.length
               ? {
