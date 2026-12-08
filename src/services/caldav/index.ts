@@ -8,6 +8,7 @@ export {
   listTasks,
   readTask,
   createTask,
+  createSubtask,
   updateTask,
   updateTaskRecurrence,
   deleteTask,

@@ -33,6 +33,7 @@ export function TaskEditor({
   onSave,
   onRepeat,
   parentPicker,
+  onAddSubtask,
 }: {
   task: DavTask;
   writable: boolean;
@@ -42,6 +43,7 @@ export function TaskEditor({
   onSave: (change: TaskMetadataChange) => void;
   onRepeat: (rule: SimpleTaskRecurrence | null) => void;
   parentPicker?: ReactNode;
+  onAddSubtask?: (title: string) => void;
 }) {
   const colors = useAuthColors();
   const entry =
@@ -61,6 +63,8 @@ export function TaskEditor({
     recurrence.kind === 'simple' ? recurrence.rule.frequency : null,
   );
   const [showRepeat, setShowRepeat] = useState(false);
+  const [showSubtask, setShowSubtask] = useState(false);
+  const [subtaskTitle, setSubtaskTitle] = useState('');
   const change: TaskMetadataChange = {};
   if (summary !== (entry.summary ?? '')) change.summary = summary.trim();
   if (notes !== (entry.notes ?? '')) change.notes = notes || null;
@@ -155,6 +159,34 @@ export function TaskEditor({
           </>
         )}
       {!dirty && parentPicker}
+      {!dirty && onAddSubtask && (
+        <View style={{ gap: 8 }}>
+          <Text accessibilityRole="header" style={{ color: colors.text, fontWeight: '600' }}>
+            Subtasks
+          </Text>
+          {showSubtask ? (
+            <>
+              <TaskField
+                label="Subtask title"
+                value={subtaskTitle}
+                onChangeText={setSubtaskTitle}
+              />
+              <TaskButton
+                label="Save subtask"
+                disabled={busy || !subtaskTitle.trim()}
+                onPress={() => onAddSubtask(subtaskTitle.trim())}
+              />
+              <TaskButton
+                label="Cancel new subtask"
+                disabled={busy}
+                onPress={() => setShowSubtask(false)}
+              />
+            </>
+          ) : (
+            <TaskButton label="Add subtask" disabled={busy} onPress={() => setShowSubtask(true)} />
+          )}
+        </View>
+      )}
       <TaskButton label="Close task" disabled={busy} onPress={onClose} />
     </View>
   );

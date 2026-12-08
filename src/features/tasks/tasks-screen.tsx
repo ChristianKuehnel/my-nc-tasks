@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import {
   createTask,
+  createSubtask,
   deleteTask,
   listTasks,
   readTaskRecurrence,
@@ -606,6 +607,20 @@ export function TasksScreen({
               offline={!onlineEdit}
               busy={busy}
               onClose={back}
+              onAddSubtask={
+                eligible && onlineEdit && supportsParentLink(selected)
+                  ? (summary) =>
+                      void run(() =>
+                        createSubtask(
+                          session,
+                          calendar,
+                          selected,
+                          { uid: randomUUID(), summary, at: new Date() },
+                          options,
+                        ),
+                      )
+                  : undefined
+              }
               parentPicker={
                 eligible &&
                 onlineEdit &&

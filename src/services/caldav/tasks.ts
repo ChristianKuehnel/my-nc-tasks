@@ -399,16 +399,11 @@ function taskUids(task: DavTask): readonly string[] {
   return task.resource.occurrences.map(({ uid }) => uid);
 }
 
-/** Set or clear a same-list parent without rewriting other relationships. */
-export async function setTaskParent(
-  credentials: CalDAVCredentials,
-  calendar: CalDAVCalendar,
-  task: DavTask,
+function validateParentChain(
+  tasks: readonly DavTask[],
+  childUid: string,
   parentUid: string | null,
-  deps: MutationDeps = {},
-): Promise<void> {
-  const { current, tasks, etag } = await hierarchySnapshot(credentials, calendar, task, deps);
-  const [childUid] = taskUids(current);
+) {
   const visited = new Set([childUid]);
   let ancestor = parentUid;
   while (ancestor !== null) {
@@ -428,6 +423,46 @@ export async function setTaskParent(
     if (parents.length > 1) throw new CalDAVError('bad_request', 'Ancestor has ambiguous parents.');
     ancestor = parents[0]?.uid ?? null;
   }
+}
+
+/** Create the child with its parent link already present in the first PUT. */
+export async function createSubtask(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  parent: DavTask,
+  input: { uid: string; summary: string; at: Date },
+  deps: MutationDeps = {},
+): Promise<string> {
+  const { current, tasks } = await hierarchySnapshot(credentials, calendar, parent, deps);
+  const [parentUid] = taskUids(current);
+  validateParentChain(tasks, input.uid, parentUid);
+  if (tasks.some((task) => taskUids(task).includes(input.uid))) {
+    throw new CalDAVError('conflict', 'A task with this UID already exists.');
+  }
+  const child = prepareTaskCreation(calendar, input.uid, input.summary, input.at);
+  await putPreparedTaskCreation(
+    credentials,
+    calendar,
+    {
+      ...child,
+      payload: editTaskParent(child.payload, parentUid),
+    },
+    deps,
+  );
+  return child.taskUrl;
+}
+
+/** Set or clear a same-list parent without rewriting other relationships. */
+export async function setTaskParent(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  task: DavTask,
+  parentUid: string | null,
+  deps: MutationDeps = {},
+): Promise<void> {
+  const { current, tasks, etag } = await hierarchySnapshot(credentials, calendar, task, deps);
+  const [childUid] = taskUids(current);
+  validateParentChain(tasks, childUid, parentUid);
   const { status } = await webdavRequest({
     ...deps,
     credentials,

@@ -160,6 +160,11 @@ attached. In the child editor choose **No parent** and confirm the task
 returns to the top level. Compare the relationship in Nextcloud Tasks.
 Hierarchy changes are online only.
 
+To create a subtask directly (#100), open a writable non-recurring
+parent, choose **Add subtask**, enter a title, and tap **Save subtask**.
+Verify that it appears under the parent in the app and in Nextcloud
+Tasks without using the parent picker.
+
 ### Phase 2.7: smart views on iPhone
 
 From **Task lists**, open Today, Scheduled, All, and Important. Using two
