@@ -27,6 +27,7 @@ jest.mock('@/services/caldav', () => ({
   updateTask: jest.fn(),
   updateTaskRecurrence: jest.fn(),
   setTaskParent: jest.fn(),
+  createSubtask: jest.fn(),
 }));
 
 const session = { serverUrl: 'https://example.test', loginName: 'user', appPassword: 'mock' };
@@ -318,6 +319,33 @@ it('excludes descendants from parent choices and can detach an existing subtask'
   expect(await screen.findByRole('button', { name: 'Buy milk · current parent' })).toBeDisabled();
   await fireEvent.press(screen.getByRole('button', { name: 'No parent' }));
   expect(service.setTaskParent).toHaveBeenCalledWith(session, calendar, child, null, undefined);
+  expect(onBack).toHaveBeenCalled();
+});
+
+it('adds a subtask directly from the parent editor and refreshes the list on return', async () => {
+  const onBack = jest.fn();
+  const onEditorRefresh = jest.fn();
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={calendar}
+      task={item}
+      onBack={onBack}
+      onEditorRefresh={onEditorRefresh}
+    />,
+  );
+  await fireEvent.press(await screen.findByRole('button', { name: 'Add subtask' }));
+  expect(screen.getByRole('button', { name: 'Save subtask' })).toBeDisabled();
+  await fireEvent.changeText(screen.getByLabelText('Subtask title'), '  Buy tea  ');
+  await fireEvent.press(screen.getByRole('button', { name: 'Save subtask' }));
+  expect(service.createSubtask).toHaveBeenCalledWith(
+    session,
+    calendar,
+    item,
+    { uid: 'mock-uid', summary: 'Buy tea', at: expect.any(Date) },
+    undefined,
+  );
+  expect(onEditorRefresh).toHaveBeenCalled();
   expect(onBack).toHaveBeenCalled();
 });
 

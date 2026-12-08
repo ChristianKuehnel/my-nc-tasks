@@ -356,6 +356,9 @@ links do not hide tasks. The editor offers **Parent task** and
 **No parent** for supported online tasks. Completion changes only the
 selected task. Deletion checks the current list for incoming parent
 links before sending the conditional DELETE; this check is not atomic.
+**Add subtask** checks the parent revision and ancestor links, then makes
+one create-only PUT with the parent link already in the child VTODO.
+The parent check and child creation are not atomic across resources.
 
 Cross-list moves use one same-server WebDAV `MOVE`, with `If-Match` and
 `Overwrite: F`; there is no copy/delete fallback. Moves currently accept

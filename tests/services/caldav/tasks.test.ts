@@ -1,5 +1,6 @@
 import {
   createTask,
+  createSubtask,
   deleteTask,
   listTasks,
   moveTask,
@@ -68,6 +69,44 @@ function snapshot(child = source, parent?: string) {
 }
 
 describe('task hierarchy and moves', () => {
+  it('creates a child with the parent link in its initial conditional PUT', async () => {
+    const fetchImpl = snapshot().mockResolvedValueOnce(new Response(null, { status: 201 }));
+    const input = { uid: 'new-child', summary: 'Child', at };
+    const childUrl = `${calendar.url}new-child.ics`;
+    await expect(createSubtask(credentials, calendar, task, input, { fetchImpl })).resolves.toBe(
+      childUrl,
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      childUrl,
+      expect.objectContaining({
+        method: 'PUT',
+        headers: expect.objectContaining({ 'If-None-Match': '*' }),
+      }),
+    );
+    const body = fetchImpl.mock.calls[1][1].body as string;
+    expect(parseVTodoResource(body).occurrences[0]).toMatchObject({
+      uid: 'new-child',
+      summary: 'Child',
+      relationships: [{ type: 'PARENT', uid: 'task' }],
+    });
+  });
+
+  it('does not create a child against a stale parent revision', async () => {
+    const fetchImpl = snapshot();
+    await expect(
+      createSubtask(
+        credentials,
+        calendar,
+        { ...task, etag: '"stale"' },
+        { uid: 'new-child', summary: 'Child', at },
+        { fetchImpl },
+      ),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   const parent = source.replace('UID:task', 'UID:parent');
   const linked = source.replace(
     'STATUS:NEEDS-ACTION',
