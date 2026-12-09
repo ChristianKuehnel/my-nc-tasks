@@ -132,6 +132,13 @@ it('registers foreground presentation without requesting permissions or changing
     shouldSetBadge: false,
   };
   await expect(handler!.handleNotification(payload)).resolves.toEqual(presented);
+  const scopedRequest = {
+    ...payload.request,
+    identifier: String.raw`@example\/my-nc-tasks/${payload.request.identifier}`,
+  };
+  await expect(
+    handler!.handleNotification({ ...payload, request: scopedRequest }),
+  ).resolves.toEqual(presented);
   const ignored = {
     shouldShowBanner: false,
     shouldShowList: false,
@@ -140,6 +147,8 @@ it('registers foreground presentation without requesting permissions or changing
   };
   const ignoredRequests: notifications.NotificationRequest[] = [
     { ...payload.request, identifier: 'other' },
+    { ...scopedRequest, identifier: `${scopedRequest.identifier}-other` },
+    { ...scopedRequest, identifier: `${scopedRequest.identifier}/other` },
     { ...payload.request, content: { ...payload.request.content, data: {} } },
     { ...payload.request, trigger: { type: 'push', payload: {} } },
   ];
