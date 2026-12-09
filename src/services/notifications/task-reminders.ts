@@ -21,8 +21,12 @@ export function createTaskReminders(
         const timestamp = request.content.data?.remindAt;
         const { trigger } = request;
         const isPush = trigger !== null && 'type' in trigger && trigger.type === 'push';
+        // Expo Go's foreground handler passes the raw scoped ID, unlike
+        // its pending-request API. Our own IDs never contain a slash.
+        const id = request.identifier.slice(request.identifier.lastIndexOf('/') + 1);
         const isTaskReminder =
-          request.identifier.startsWith(REMINDER_PREFIX) &&
+          id.startsWith(REMINDER_PREFIX) &&
+          /^[0-9a-f]{64}$/.test(id.slice(REMINDER_PREFIX.length)) &&
           !isPush &&
           typeof timestamp === 'number' &&
           Number.isFinite(timestamp);

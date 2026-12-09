@@ -425,8 +425,9 @@ For foreground delivery (#114), save a reminder a few minutes ahead.
 Reload Expo Go, return to the list overview, and leave the app visible
 until the reminder fires. Expect one iOS banner with the task title and
 an entry in Notification Center if iOS settings allow them. No task has
-to be open. Check that delivery still works while the phone is locked
-with a second reminder.
+to be open. Existing pending reminders also work for this check (#116);
+the foreground fix does not require re-saving them. Check that delivery
+still works while the phone is locked with a second reminder.
 Expo Go may show the SDK's general notification-support warning on
 startup; this app uses local notifications, not push registration.
 

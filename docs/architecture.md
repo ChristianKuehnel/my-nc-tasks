@@ -526,8 +526,10 @@ sign-out, or remote changes. Remove the reminder explicitly if it is no
 longer needed. The iOS app registers a foreground notification handler
 at startup, before a task is opened. For scheduled task reminders it
 requests a banner, Notification Center entry, and sound (subject to
-iOS settings), without changing the app badge. Background presentation
-is unchanged. Recurring reminders and remote push are not included.
+iOS settings), without changing the app badge. The handler recognizes
+both standalone IDs and the scoped IDs Expo Go passes at delivery time;
+scheduled IDs and background presentation are unchanged. Recurring
+reminders and remote push are not included.
 
 ## Data safety principles
 
