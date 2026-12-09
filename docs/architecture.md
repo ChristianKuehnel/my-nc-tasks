@@ -334,7 +334,10 @@ and bulk synchronization are separate work.
 The task model exposes `DESCRIPTION` as notes, RFC 5545 priority
 (`0` means undefined priority; `1` is highest and `9` lowest), and the UTC
 `COMPLETED` timestamp when present. The same conditional update supports
-notes, priority, start and due changes. Omitted fields stay unchanged;
+notes, priority, start and due changes. On iOS, native pickers support
+optional all-day or timed Start and Due values. Existing floating times
+and named time zones retain their wall-clock values; UTC times display
+in the device zone and are stored as UTC. Omitted fields stay unchanged;
 `null` clears optional fields. Schedule edits validate wall-clock fields,
 require due to follow start when both exist, and refuse mixed time kinds or
 different zones rather than guessing an ordering. The codec reuses zones
