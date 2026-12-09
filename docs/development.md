@@ -419,8 +419,16 @@ matches the task title in Notification Center; iOS notification settings
 control what is shown while the phone is locked. To update an existing
 reminder with generic text or an older title, open **Remind me** and tap
 **Save reminder** again. Schedule another reminder, remove it, and check
-that it does not fire. This check is for local background delivery, not
-remote push or foreground banners.
+that it does not fire.
+
+For foreground delivery (#114), save a reminder a few minutes ahead.
+Reload Expo Go, return to the list overview, and leave the app visible
+until the reminder fires. Expect one iOS banner with the task title and
+an entry in Notification Center if iOS settings allow them. No task has
+to be open. Check that delivery still works while the phone is locked
+with a second reminder.
+Expo Go may show the SDK's general notification-support warning on
+startup; this app uses local notifications, not push registration.
 
 For Start and Due (#110), open a writable non-recurring task. Set both
 with the native pickers, choose Due after Start, and save. Try both
