@@ -29,6 +29,7 @@ import {
 } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
 import type { SavedTask } from '@/services/caldav/tasks';
+import { removeTaskReminder } from '@/services/notifications/task-reminders';
 import { readCache } from '@/services/storage/read-cache';
 import { CalDAVError } from '@/services/caldav/http';
 import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
@@ -230,6 +231,7 @@ export function TasksScreen({
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(!selected);
   const [notice, setNotice] = useState<TaskNotice | null>(null);
+  const [reminderCleanupFailed, setReminderCleanupFailed] = useState(false);
   const [stale, setStale] = useState(!selected);
   const [edits, setEdits] = useState<QueuedTaskEdit[] | null>(null);
   const [queueNotice, setQueueNotice] = useState<TaskNotice | null>(null);
@@ -339,6 +341,21 @@ export function TasksScreen({
   }
 
   const canWrite = calendar.canWrite && !stale;
+
+  async function removeFinishedReminder(taskUrl: string) {
+    if (Platform.OS !== 'ios') return;
+    try {
+      await removeTaskReminder({
+        serverUrl: session.serverUrl,
+        loginName: session.loginName,
+        taskUrl,
+      });
+    } catch {
+      // The server write has already succeeded. Still refresh the list.
+      setReminderCleanupFailed(true);
+    }
+  }
+
   const selectedEdit = selected && edits?.find(({ taskUrl }) => taskUrl === selected.url);
   const selectedRevision = selected && comparisonRevision(selected);
   const onlineEdit = !!selected?.etag && canWrite;
@@ -549,15 +566,16 @@ export function TasksScreen({
           onToggle={
             basic
               ? () =>
-                  void run(() =>
-                    updateTask(
+                  void run(async () => {
+                    await updateTask(
                       session,
                       calendar,
                       item,
                       { completed: !entry.completed, at: new Date() },
                       options,
-                    ),
-                  )
+                    );
+                    if (!entry.completed) await removeFinishedReminder(item.url);
+                  })
               : undefined
           }
           onDelete={
@@ -568,7 +586,11 @@ export function TasksScreen({
                     {
                       text: 'Delete',
                       style: 'destructive',
-                      onPress: () => void run(() => deleteTask(session, calendar, item, options)),
+                      onPress: () =>
+                        void run(async () => {
+                          await deleteTask(session, calendar, item, options);
+                          await removeFinishedReminder(item.url);
+                        }),
                     },
                   ])
               : undefined
@@ -620,6 +642,14 @@ export function TasksScreen({
             <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
           )}
           {notice && <Notice notice={notice} hasSnapshot={tasks !== null} />}
+          {reminderCleanupFailed && (
+            <Notice
+              notice={{
+                kind: 'warning',
+                text: 'Task change saved, but its reminder may still ring on this iPhone.',
+              }}
+            />
+          )}
           {busy && (
             <Text accessibilityLiveRegion="polite" style={{ color: colors.muted }}>
               Working…
@@ -660,6 +690,7 @@ export function TasksScreen({
                     loginName={session.loginName}
                     taskUrl={selected.url}
                     taskTitle={taskEntry(selected).summary}
+                    completed={taskEntry(selected).completed}
                     busy={busy}
                   />
                 )

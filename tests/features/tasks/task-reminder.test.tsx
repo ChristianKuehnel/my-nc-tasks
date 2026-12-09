@@ -42,7 +42,7 @@ it('preselects an existing reminder and explicitly saves the selected time and t
   const scheduled = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 5 * 60_000);
   jest.mocked(readTaskReminder).mockResolvedValue(scheduled);
   const taskTitle = 'Water the plants';
-  await render(<TaskReminder {...key} taskTitle={taskTitle} busy={false} />);
+  await render(<TaskReminder {...key} taskTitle={taskTitle} completed={false} busy={false} />);
   await fireEvent.press(screen.getByRole('button', { name: 'Remind me' }));
   const picker = await screen.findByRole('button', { name: 'Mock native picker' });
   expect(picker).toHaveProp('accessibilityValue', { text: scheduled.toISOString() });
@@ -55,5 +55,15 @@ it('preselects an existing reminder and explicitly saves the selected time and t
     taskTitle,
   );
   await fireEvent.press(screen.getByRole('button', { name: 'Remove reminder' }));
+  expect(removeTaskReminder).toHaveBeenCalledWith(key);
+});
+
+it('allows removal, but not scheduling, for a completed task', async () => {
+  jest.mocked(readTaskReminder).mockResolvedValue(new Date(Date.now() + 120_000));
+  await render(<TaskReminder {...key} taskTitle="Water the plants" completed busy={false} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Manage reminder' }));
+  expect(screen.queryByRole('button', { name: 'Save reminder' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Mock native picker' })).toBeNull();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Remove reminder' }));
   expect(removeTaskReminder).toHaveBeenCalledWith(key);
 });

@@ -20,12 +20,14 @@ export function TaskReminder({
   loginName,
   taskUrl,
   taskTitle,
+  completed,
   busy,
 }: {
   serverUrl: string;
   loginName: string;
   taskUrl: string;
   taskTitle: string | null;
+  completed: boolean;
   busy: boolean;
 }) {
   const colors = useAuthColors();
@@ -52,7 +54,7 @@ export function TaskReminder({
   return (
     <View style={{ gap: 8 }}>
       <TaskButton
-        label={open ? 'Hide reminder' : 'Remind me'}
+        label={open ? 'Hide reminder' : completed ? 'Manage reminder' : 'Remind me'}
         disabled={busy || working}
         onPress={() =>
           open
@@ -77,26 +79,31 @@ export function TaskReminder({
           <Text style={{ color: colors.muted }}>
             {scheduled ? `Scheduled: ${scheduled.toLocaleString()}. ` : ''}
             This iPhone only.
+            {completed ? ' Reopen this task to set a reminder.' : ''}
           </Text>
-          <DateTimePicker
-            accessibilityLabel="Reminder date and time"
-            mode="datetime"
-            display="compact"
-            value={selection.time}
-            minimumDate={selection.minimum}
-            disabled={busy || working}
-            onValueChange={(_, time) => setSelection({ ...selection, time })}
-          />
-          <TaskButton
-            label="Save reminder"
-            disabled={busy || working}
-            onPress={() =>
-              void run(async () => {
-                await saveTaskReminder(key, selection.time, taskTitle);
-                setScheduled(selection.time);
-              })
-            }
-          />
+          {!completed && (
+            <>
+              <DateTimePicker
+                accessibilityLabel="Reminder date and time"
+                mode="datetime"
+                display="compact"
+                value={selection.time}
+                minimumDate={selection.minimum}
+                disabled={busy || working}
+                onValueChange={(_, time) => setSelection({ ...selection, time })}
+              />
+              <TaskButton
+                label="Save reminder"
+                disabled={busy || working}
+                onPress={() =>
+                  void run(async () => {
+                    await saveTaskReminder(key, selection.time, taskTitle);
+                    setScheduled(selection.time);
+                  })
+                }
+              />
+            </>
+          )}
           {scheduled && (
             <TaskButton
               label="Remove reminder"
