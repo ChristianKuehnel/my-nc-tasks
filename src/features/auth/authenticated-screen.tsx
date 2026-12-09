@@ -8,6 +8,7 @@ import { useAuthColors } from './use-auth-colors';
 
 interface AuthenticatedScreenProps {
   session: AuthSession;
+  error?: string | null;
   onLogout: () => void;
 }
 
@@ -15,7 +16,7 @@ interface AuthenticatedScreenProps {
  * Shown after a successful Login Flow v2: which server/user the app is
  * connected to, a link to Task lists, and logout.
  */
-export function AuthenticatedScreen({ session, onLogout }: AuthenticatedScreenProps) {
+export function AuthenticatedScreen({ session, error, onLogout }: AuthenticatedScreenProps) {
   const colors = useAuthColors();
   const text = { color: colors.text };
   const muted = { color: colors.muted };
@@ -53,6 +54,11 @@ export function AuthenticatedScreen({ session, onLogout }: AuthenticatedScreenPr
         >
           <Text style={[styles.logoutText, text]}>Log out</Text>
         </Pressable>
+        {error && (
+          <Text accessibilityRole="alert" style={{ color: colors.error }}>
+            {error}
+          </Text>
+        )}
       </View>
     </SafeAreaView>
   );

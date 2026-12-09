@@ -12,13 +12,16 @@
 
 import { openAuthSessionAsync } from 'expo-web-browser';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 
 import { initLoginFlow, LoginFlowError, pollLoginFlow } from '@/services/nextcloud/login-flow';
 import { InvalidServerUrlError, normalizeServerUrl } from '@/services/nextcloud/server-url';
 import { clearSession, loadSession, saveSession } from '@/services/nextcloud/session-storage';
 import type { AuthSession } from '@/services/nextcloud/types';
+import { clearPendingTaskReminders } from '@/services/notifications/task-reminders';
 
-export type AuthStatus = 'restoring' | 'unauthenticated' | 'authenticating' | 'authenticated';
+export type AuthStatus =
+  'restoring' | 'unauthenticated' | 'authenticating' | 'authenticated' | 'signing-out';
 
 export interface UseAuthResult {
   status: AuthStatus;
@@ -39,6 +42,7 @@ export function useAuth(): UseAuthResult {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const signingOut = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -115,10 +119,30 @@ export function useAuth(): UseAuthResult {
   }, []);
 
   const logout = useCallback(async () => {
+    if (signingOut.current) return;
+    signingOut.current = true;
     abortRef.current?.abort();
-    await clearSession();
-    setSession(null);
-    setStatus('unauthenticated');
+    setError(null);
+    setStatus('signing-out');
+    let reminderError = '';
+    try {
+      if (Platform.OS === 'ios') {
+        try {
+          await clearPendingTaskReminders();
+        } catch {
+          reminderError = ' Some task reminders may still ring on this iPhone.';
+        }
+      }
+      await clearSession();
+      setSession(null);
+      setStatus('unauthenticated');
+      if (reminderError) setError(`Signed out.${reminderError}`);
+    } catch {
+      setStatus('authenticated');
+      setError(`Could not clear the saved sign-in. Try logging out again.${reminderError}`);
+    } finally {
+      signingOut.current = false;
+    }
   }, []);
 
   return { status, session, error, login, cancel, logout };

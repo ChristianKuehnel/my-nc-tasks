@@ -252,7 +252,8 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
   - **Offline creation (#88):** add tasks to previously loaded writable lists, with a stable UID and a create-only precondition on replay.
 - **PR 3.5 — Local notification scheduling:** Expo Notifications, permissions, add/update/cancel/reschedule reminders, airplane mode, restart reconciliation. Distinguish due dates from actual reminder/`VALARM` semantics; document timezone and iOS limits.
   - **Foreground delivery (#114):** register the iOS presentation handler on startup without opening a task or changing the background schedule.
-  - **Completion and deletion (#118):** cancel the device-local schedule after a successful in-app task completion or deletion. Sign-out and remote reconciliation remain separate.
+  - **Completion and deletion (#118):** cancel the device-local schedule after a successful in-app task completion or deletion.
+  - **Sign-out (#120):** cancel pending device-local task reminders without requiring a network connection. Remote reconciliation remains separate.
 - **PR 3.6 — Offline and resilience testing:** airplane-mode and reconnect tests, process restart, conflict and failure injection. Real-device results documented.
 
 **Acceptance:** Previously synchronized tasks remain available offline; local edits persist and sync on reconnect without silent data loss; local reminders fire without connectivity. External-device changes cannot be guaranteed to arrive before their reminder times without timely synchronization.
