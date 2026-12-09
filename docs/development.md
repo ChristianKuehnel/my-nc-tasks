@@ -449,6 +449,13 @@ to Trash. Only the reminder in the kept list should fire. Restore
 the trashed list and verify the reminder was not recreated. If you have
 a disposable shared list, repeat the check using **Unsubscribe**.
 
+For reminder reconciliation (#124), schedule reminders on three tasks
+in Expo Go. In Nextcloud Tasks on another device or in a browser,
+complete one task and delete another. Refresh their list on the iPhone
+before the reminders are due. Only the unchanged task should ring.
+To test the startup path, repeat with fresh tasks but reload Expo Go and
+leave the overview visible instead of opening the list.
+
 For Start and Due (#110), open a writable non-recurring task. Set both
 with the native pickers, choose Due after Start, and save. Try both
 all-day and timed values, then clear one field and verify the other is

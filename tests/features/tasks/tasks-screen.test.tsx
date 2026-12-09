@@ -3,7 +3,11 @@ import { Alert, Platform } from 'react-native';
 import { TasksScreen } from '@/features/tasks/tasks-screen';
 import * as service from '@/services/caldav';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
-import { removeTaskReminder, saveTaskReminder } from '@/services/notifications/task-reminders';
+import {
+  reconcileTaskReminders,
+  removeTaskReminder,
+  saveTaskReminder,
+} from '@/services/notifications/task-reminders';
 import { readCache } from '@/services/storage/read-cache';
 import { taskEditQueue } from '@/services/storage/task-edit-queue';
 import { replayTaskEdits } from '@/services/sync/replay-task-edits';
@@ -19,6 +23,7 @@ jest.mock('@/services/storage/task-edit-queue', () => ({
 jest.mock('@/services/sync/replay-task-edits', () => ({ replayTaskEdits: jest.fn() }));
 jest.mock('@/services/notifications/task-reminders', () => ({
   readTaskReminder: jest.fn(),
+  reconcileTaskReminders: jest.fn(),
   removeTaskReminder: jest.fn(),
   saveTaskReminder: jest.fn(),
 }));
@@ -163,6 +168,31 @@ it('explains a connection failure when there is no saved snapshot', async () => 
   await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
   expect(await screen.findByRole('alert')).toHaveTextContent(/there are no saved tasks/);
   expect(screen.queryByText('Raw timeout')).toBeNull();
+});
+
+it('reconciles from the complete server list and uses the prior snapshot for missing tasks', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const completed = {
+    ...item,
+    resource: parseVTodoResource(
+      item.resource.serialize().replace('END:VTODO', 'STATUS:COMPLETED\r\nEND:VTODO'),
+    ),
+  };
+  const active = { ...item, url: `${calendar.url}active.ics` };
+  const missing = { ...item, url: `${calendar.url}deleted.ics`, etag: null, syncRevision: '"1"' };
+  jest.mocked(readCache.readTasks).mockResolvedValue([missing]);
+  jest.mocked(service.listTasks).mockResolvedValueOnce([completed, active]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(await screen.findByRole('button', { name: 'Completed tasks (1)' })).toBeOnTheScreen();
+  expect(reconcileTaskReminders).toHaveBeenCalledWith(
+    { serverUrl: session.serverUrl, loginName: session.loginName, listUrl: calendar.url },
+    {
+      activeTaskUrls: [active.url],
+      inactiveTaskUrls: [completed.url, missing.url],
+      startedAt: expect.any(Number),
+      signal: expect.anything(),
+    },
+  );
 });
 
 it('does not show two warnings when both syncing and refreshing fail offline', async () => {
@@ -538,7 +568,7 @@ it('refreshes after confirmed deletion even if iOS cannot cancel the reminder', 
   expect(removeTaskReminder).toHaveBeenCalledWith(reminderKey);
   expect(await screen.findByText('No tasks yet.')).toBeOnTheScreen();
   expect(
-    screen.getByText('Task change saved, but its reminder may still ring on this iPhone.'),
+    screen.getByText('Some outdated task reminders may still ring on this iPhone.'),
   ).toBeOnTheScreen();
   expect(screen.queryByText('Native cancellation failed')).toBeNull();
 });

@@ -39,6 +39,7 @@ import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
 import { TaskReminder } from './task-reminder';
 import { PendingTaskEdits } from './pending-task-edits';
+import { reconcileListReminders } from './reconcile-list-reminders';
 import { rowHierarchyActions, supportsParentLink, taskHierarchy } from './task-hierarchy';
 import { taskEntry } from './smart-views';
 import { TaskParentPicker } from './task-parent-picker';
@@ -237,10 +238,20 @@ export function TasksScreen({
   const [queueNotice, setQueueNotice] = useState<TaskNotice | null>(null);
   const pending = useRef(false);
   const accept = useCallback(
-    (items: DavTask[]) => {
+    (
+      items: DavTask[],
+      previous: readonly DavTask[] | null,
+      startedAt: number,
+      signal?: AbortSignal,
+    ) => {
       setTasks(items);
       setStale(false);
       void readCache.writeTasks(session, calendar.url, items);
+      void reconcileListReminders(session, calendar.url, items, previous, startedAt, signal).catch(
+        () => {
+          if (!signal?.aborted) setReminderCleanupFailed(true);
+        },
+      );
     },
     [session, calendar.url],
   );
@@ -262,6 +273,7 @@ export function TasksScreen({
 
   useEffect(() => {
     if (selected) return;
+    const controller = new AbortController();
     let active = true;
     const cached = calendar.canRead
       ? readCache.readTasks(session, calendar.url).then((snapshot) => {
@@ -270,9 +282,11 @@ export function TasksScreen({
         })
       : Promise.resolve(null);
     cached
-      .then((snapshot) => (active ? listTasks(session, calendar, options, snapshot) : null))
-      .then((items) => {
-        if (active && items !== null) accept(items);
+      .then(async (snapshot) => {
+        if (!active) return;
+        const startedAt = Date.now();
+        const items = await listTasks(session, calendar, options, snapshot);
+        if (active) accept(items, snapshot, startedAt, controller.signal);
       })
       .catch((err: unknown) => {
         if (active) {
@@ -285,6 +299,7 @@ export function TasksScreen({
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [accept, calendar, options, selected, session]);
 
@@ -328,7 +343,8 @@ export function TasksScreen({
                 : null),
             etag: null,
           })) ?? null;
-        accept(await listTasks(session, calendar, options, previous));
+        const startedAt = Date.now();
+        accept(await listTasks(session, calendar, options, previous), previous, startedAt);
       }
     } catch (err) {
       setStale(true);
@@ -646,7 +662,7 @@ export function TasksScreen({
             <Notice
               notice={{
                 kind: 'warning',
-                text: 'Task change saved, but its reminder may still ring on this iPhone.',
+                text: 'Some outdated task reminders may still ring on this iPhone.',
               }}
             />
           )}

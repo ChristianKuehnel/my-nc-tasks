@@ -24,6 +24,7 @@ const {
   clearPendingTaskReminders,
   enableForegroundTaskReminders,
   readTaskReminder,
+  reconcileTaskReminders,
   removeTaskReminder,
   saveTaskReminder,
 } = createTaskReminders(async () => notifications);
@@ -82,6 +83,7 @@ it('reuses the identifier to replace a reminder, reads it back and cancels it', 
     body: 'Task reminder',
     data: {
       remindAt: later.getTime(),
+      savedAt: expect.any(Number),
       reminderList: createHash('sha256')
         .update(JSON.stringify(['list', key.serverUrl, key.loginName, key.listUrl]))
         .digest('hex'),
@@ -89,6 +91,49 @@ it('reuses the identifier to replace a reminder, reads it back and cancels it', 
   });
   await removeTaskReminder(key);
   expect(await readTaskReminder(key)).toBeNull();
+});
+
+it('reconciles only old reminders for inactive tasks in the refreshed list', async () => {
+  const pending: notifications.NotificationRequest[] = [];
+  jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(allowed);
+  jest.mocked(notifications.scheduleNotificationAsync).mockImplementation(async (request) => {
+    pending.push(pendingRequest(request.identifier!, request.content.data));
+    return request.identifier!;
+  });
+  jest.mocked(notifications.getAllScheduledNotificationsAsync).mockResolvedValue(pending);
+  const activeUrl = `${key.listUrl}active.ics`;
+  const deletedUrl = `${key.listUrl}deleted.ics`;
+  const legacyUrl = `${key.listUrl}legacy.ics`;
+  const newUrl = `${key.listUrl}new.ics`;
+  const legacyId = `task-reminder:${createHash('sha256')
+    .update(JSON.stringify([key.serverUrl, key.loginName, legacyUrl]))
+    .digest('hex')}`;
+  const unknownId = `task-reminder:${'a'.repeat(64)}`;
+  const at = new Date(Date.now() + 120_000);
+  await saveTaskReminder({ ...key, taskUrl: activeUrl }, at, 'Active');
+  await saveTaskReminder({ ...key, taskUrl: deletedUrl }, at, 'Deleted');
+  await saveTaskReminder({ ...key, loginName: 'other', taskUrl: deletedUrl }, at, 'Other account');
+  await saveTaskReminder({ ...key, taskUrl: newUrl }, at, 'New');
+  const newRequest = pending[3];
+  const startedAt = Number(newRequest.content.data?.savedAt);
+  pending[1].content.data!.savedAt = startedAt - 1;
+  pending.push(pendingRequest(legacyId), pendingRequest(unknownId));
+
+  const snapshot = {
+    activeTaskUrls: [activeUrl],
+    inactiveTaskUrls: [legacyUrl],
+    startedAt,
+  };
+  const controller = new AbortController();
+  controller.abort();
+  await reconcileTaskReminders(key, { ...snapshot, signal: controller.signal });
+  expect(notifications.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
+
+  await reconcileTaskReminders(key, snapshot);
+  expect(jest.mocked(notifications.cancelScheduledNotificationAsync).mock.calls).toEqual([
+    [pending[1].identifier],
+    [legacyId],
+  ]);
 });
 
 it.each([null, '   '])(

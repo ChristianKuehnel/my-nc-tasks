@@ -534,8 +534,13 @@ After Nextcloud confirms trashing, deleting, or unsubscribing from a
 list, the app cancels pending reminders with the matching hashed account
 and list key. Older reminders lack this key and can only be matched to
 tasks still known in the saved list snapshot. Restoring a list does not
-recreate its reminders. Delivered notifications and remote changes are
-not reconciled. The iOS app registers a foreground notification handler
+recreate its reminders. On iOS, a complete server snapshot from the
+startup pass or the task-list screen also reconciles reminders for tasks
+completed or removed elsewhere. Untagged reminders can only be matched
+to known tasks in the current or prior snapshot. Cached reads and failed
+refreshes do not trigger reconciliation, and reminders saved since the
+refresh started are kept. This does not poll in the background or
+dismiss delivered notifications. The iOS app registers a foreground notification handler
 at startup, before a task is opened. For scheduled task reminders it
 requests a banner, Notification Center entry, and sound (subject to
 iOS settings), without changing the app badge. The handler recognizes
