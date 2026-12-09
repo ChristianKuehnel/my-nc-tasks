@@ -1,9 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
 import { createCalendar } from '@/services/caldav/collections';
 import { CalDAVError } from '@/services/caldav/http';
 import { discoverCalendars } from '@/services/caldav/discovery';
 import { deleteCalendar, renameCalendar, unsubscribeCalendar } from '@/services/caldav/mutations';
+import { changeListTrashState } from '@/services/caldav/trash';
+import { clearListTaskReminders } from '@/services/notifications/task-reminders';
+import { readCache } from '@/services/storage/read-cache';
 import {
   listShares,
   searchPrincipals,
@@ -29,6 +33,8 @@ jest.mock('@/services/caldav/mutations', () => ({
   deleteCalendar: jest.fn(),
   unsubscribeCalendar: jest.fn(),
 }));
+jest.mock('@/services/caldav/trash', () => ({ changeListTrashState: jest.fn() }));
+jest.mock('@/services/notifications/task-reminders', () => ({ clearListTaskReminders: jest.fn() }));
 jest.mock('@/services/caldav/sharing', () => ({
   listShares: jest.fn(),
   searchPrincipals: jest.fn(),
@@ -100,6 +106,58 @@ describe('useLists', () => {
     mockListShares.mockReset().mockResolvedValue([]);
     mockSearchPrincipals.mockReset().mockResolvedValue([]);
     mockUpdateShares.mockReset().mockResolvedValue(undefined);
+    jest.mocked(clearListTaskReminders).mockReset();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(['deleteList', 'unsubscribeList', 'trashList'] as const)(
+    '%s clears only the removed list after a successful server operation',
+    async (operation) => {
+      jest.replaceProperty(Platform, 'OS', 'ios');
+      jest.spyOn(readCache, 'readTasks').mockResolvedValue(null);
+      const list = operation === 'unsubscribeList' ? SHARED : TASKS;
+      const after = { ...(await mockDiscover(CREDENTIALS)), calendars: [] };
+      jest.mocked(changeListTrashState).mockResolvedValue(after);
+      mockDelete.mockImplementationOnce(async () => {
+        expect(clearListTaskReminders).not.toHaveBeenCalled();
+      });
+      const { result } = await renderHook(() => useLists(CREDENTIALS));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+      mockDiscover.mockResolvedValue(after);
+      await act(async () => {
+        expect(await result.current[operation](list.url)).toBe(true);
+      });
+      expect(clearListTaskReminders).toHaveBeenCalledWith(
+        { serverUrl: CREDENTIALS.serverUrl, loginName: CREDENTIALS.loginName, listUrl: list.url },
+        [],
+      );
+    },
+  );
+
+  it('does not clear reminders on restore or a failed removal, and reports cleanup failures separately', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    jest.spyOn(readCache, 'readTasks').mockResolvedValue(null);
+    const restored = await mockDiscover(CREDENTIALS);
+    jest.mocked(changeListTrashState).mockResolvedValue(restored);
+    const { result } = await renderHook(() => useLists(CREDENTIALS));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    mockDelete.mockRejectedValueOnce(new Error('Server error'));
+    await act(async () => {
+      expect(await result.current.restoreList(TASKS.url)).toBe(true);
+    });
+    await act(async () => {
+      expect(await result.current.deleteList(TASKS.url)).toBe(false);
+    });
+    expect(clearListTaskReminders).not.toHaveBeenCalled();
+
+    jest.mocked(clearListTaskReminders).mockRejectedValueOnce(new Error('Native error'));
+    mockDiscover.mockResolvedValue({ ...restored, calendars: [] });
+    await act(async () => {
+      expect(await result.current.deleteList(TASKS.url)).toBe(true);
+    });
+    expect(result.current.owned).toEqual([]);
+    expect(result.current.mutationError).toBeNull();
+    expect(result.current.reminderCleanupFailed).toBe(true);
   });
 
   it('loads task lists only (VEVENT calendars are filtered out)', async () => {

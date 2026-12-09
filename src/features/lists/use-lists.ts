@@ -28,6 +28,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+import { clearListTaskReminders } from '@/services/notifications/task-reminders';
 import { readCache } from '@/services/storage/read-cache';
 
 import { createCalendar, type CreateCalendarDeps } from '@/services/caldav/collections';
@@ -67,6 +69,7 @@ export interface UseListsResult {
   isMutating: boolean;
   /** Human-readable mutation failure message, or `null`. Cleared per attempt. */
   mutationError: string | null;
+  reminderCleanupFailed: boolean;
   /** True when the server advertises the `oc-resource-sharing` extension. */
   sharingSupported: boolean;
   /** True while a share search/mutation is in flight. */
@@ -137,6 +140,7 @@ export function useLists(
   const [createError, setCreateError] = useState<string | null>(null);
   const [isMutating, setIsMutating] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [reminderCleanupFailed, setReminderCleanupFailed] = useState(false);
   const [sharingSupported, setSharingSupported] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
@@ -230,7 +234,10 @@ export function useLists(
    * blocked (already mutating).
    */
   const runMutation = useCallback(
-    async (mutate: () => Promise<void | DiscoveredCalendars>): Promise<boolean> => {
+    async (
+      mutate: () => Promise<void | DiscoveredCalendars>,
+      removedListUrl?: string,
+    ): Promise<boolean> => {
       if (isCached || isMutating) {
         return false;
       }
@@ -238,6 +245,18 @@ export function useLists(
       setIsMutating(true);
       try {
         const result = await mutate();
+        if (Platform.OS === 'ios' && removedListUrl) {
+          try {
+            const account = { serverUrl, loginName };
+            const saved = await readCache.readTasks(account, removedListUrl);
+            await clearListTaskReminders(
+              { ...account, listUrl: removedListUrl },
+              saved?.map(({ url }) => url) ?? [],
+            );
+          } catch {
+            setReminderCleanupFailed(true);
+          }
+        }
         // Re-discover so the renamed / removed list reflects the server
         // (new name, ordering, permissions).
         applyDiscovery(result ?? (await discover()));
@@ -249,7 +268,7 @@ export function useLists(
         setIsMutating(false);
       }
     },
-    [isCached, isMutating, applyDiscovery, discover],
+    [isCached, isMutating, applyDiscovery, discover, serverUrl, loginName],
   );
 
   const createList = useCallback(
@@ -302,33 +321,39 @@ export function useLists(
 
   const deleteList = useCallback(
     (url: string) =>
-      runMutation(() =>
-        deleteCalendar({ serverUrl, loginName, appPassword }, url, {
-          fetchImpl,
-          timeoutMs,
-        }),
+      runMutation(
+        () =>
+          deleteCalendar({ serverUrl, loginName, appPassword }, url, {
+            fetchImpl,
+            timeoutMs,
+          }),
+        url,
       ),
     [serverUrl, loginName, appPassword, fetchImpl, timeoutMs, runMutation],
   );
 
   const unsubscribeList = useCallback(
     (url: string) =>
-      runMutation(() =>
-        unsubscribeCalendar({ serverUrl, loginName, appPassword }, url, {
-          fetchImpl,
-          timeoutMs,
-        }),
+      runMutation(
+        () =>
+          unsubscribeCalendar({ serverUrl, loginName, appPassword }, url, {
+            fetchImpl,
+            timeoutMs,
+          }),
+        url,
       ),
     [serverUrl, loginName, appPassword, fetchImpl, timeoutMs, runMutation],
   );
 
   const changeTrash = useCallback(
     (url: string, operation: 'trash' | 'restore') =>
-      runMutation(() =>
-        changeListTrashState({ serverUrl, loginName, appPassword }, url, operation, {
-          fetchImpl,
-          timeoutMs,
-        }),
+      runMutation(
+        () =>
+          changeListTrashState({ serverUrl, loginName, appPassword }, url, operation, {
+            fetchImpl,
+            timeoutMs,
+          }),
+        operation === 'trash' ? url : undefined,
       ),
     [serverUrl, loginName, appPassword, fetchImpl, timeoutMs, runMutation],
   );
@@ -453,6 +478,7 @@ export function useLists(
     createError,
     isMutating,
     mutationError,
+    reminderCleanupFailed,
     sharingSupported,
     isSharing,
     shareError,

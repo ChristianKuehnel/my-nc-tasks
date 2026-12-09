@@ -443,6 +443,12 @@ The login screen should appear without a cleanup warning, and neither
 reminder should fire. After reconnecting and signing in, check that the
 tasks still exist and their reminders have not been restored.
 
+For list removal (#122), schedule a reminder in a disposable owned
+list and one in a list you intend to keep. Move the disposable list
+to Trash. Only the reminder in the kept list should fire. Restore
+the trashed list and verify the reminder was not recreated. If you have
+a disposable shared list, repeat the check using **Unsubscribe**.
+
 For Start and Due (#110), open a writable non-recurring task. Set both
 with the native pickers, choose Due after Start, and save. Try both
 all-day and timed values, then clear one field and verify the other is

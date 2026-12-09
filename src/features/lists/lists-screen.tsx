@@ -142,6 +142,11 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
           </Pressable>
         </View>
 
+        {lists.reminderCleanupFailed && (
+          <Text accessibilityLiveRegion="polite" style={styles.emptyText}>
+            List change saved, but some task reminders may still ring on this iPhone.
+          </Text>
+        )}
         {lists.isCached && (
           <View>
             <Text style={styles.emptyText}>

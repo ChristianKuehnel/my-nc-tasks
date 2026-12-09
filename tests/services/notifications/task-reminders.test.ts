@@ -20,6 +20,7 @@ jest.mock('expo-notifications', () => ({
 import { digestStringAsync } from 'expo-crypto';
 
 const {
+  clearListTaskReminders,
   clearPendingTaskReminders,
   enableForegroundTaskReminders,
   readTaskReminder,
@@ -31,6 +32,7 @@ const key = {
   serverUrl: 'https://example.test',
   loginName: 'user',
   taskUrl: 'https://example.test/task.ics',
+  listUrl: 'https://example.test/tasks/',
 };
 type Permission = Awaited<ReturnType<typeof notifications.getPermissionsAsync>>;
 const allowed: Permission = {
@@ -78,7 +80,12 @@ it('reuses the identifier to replace a reminder, reads it back and cancels it', 
   expect([...pending.values()][0].content).toEqual({
     title: 'Water the seedlings',
     body: 'Task reminder',
-    data: { remindAt: later.getTime() },
+    data: {
+      remindAt: later.getTime(),
+      reminderList: createHash('sha256')
+        .update(JSON.stringify(['list', key.serverUrl, key.loginName, key.listUrl]))
+        .digest('hex'),
+    },
   });
   await removeTaskReminder(key);
   expect(await readTaskReminder(key)).toBeNull();
@@ -107,7 +114,10 @@ it('does not schedule without permission or for a past instant', async () => {
   expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 
-function pendingRequest(identifier: string): notifications.NotificationRequest {
+function pendingRequest(
+  identifier: string,
+  data?: Record<string, unknown>,
+): notifications.NotificationRequest {
   return {
     identifier,
     content: {
@@ -117,6 +127,7 @@ function pendingRequest(identifier: string): notifications.NotificationRequest {
       categoryIdentifier: null,
       sound: 'default',
       threadIdentifier: null,
+      data,
     },
     trigger: null,
   };
@@ -148,12 +159,46 @@ it('attempts every task reminder cancellation before reporting a failure', async
   const ids = [`task-reminder:${'a'.repeat(64)}`, `task-reminder:${'b'.repeat(64)}`];
   jest
     .mocked(notifications.getAllScheduledNotificationsAsync)
-    .mockResolvedValue(ids.map(pendingRequest));
+    .mockResolvedValue(ids.map((id) => pendingRequest(id)));
   jest.mocked(notifications.cancelScheduledNotificationAsync).mockRejectedValueOnce(new Error());
   await expect(clearPendingTaskReminders()).rejects.toThrow('Could not cancel all task reminders.');
   expect(jest.mocked(notifications.cancelScheduledNotificationAsync).mock.calls).toEqual(
     ids.map((id) => [id]),
   );
+});
+
+it('clears only reminders tagged for the removed list and known untagged reminders', async () => {
+  const pending: notifications.NotificationRequest[] = [];
+  jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(allowed);
+  jest.mocked(notifications.scheduleNotificationAsync).mockImplementation(async (request) => {
+    pending.push(pendingRequest(request.identifier!, request.content.data));
+    return request.identifier!;
+  });
+  jest.mocked(notifications.getAllScheduledNotificationsAsync).mockResolvedValue(pending);
+  const legacyUrl = `${key.listUrl}legacy.ics`;
+  const legacyId = `task-reminder:${createHash('sha256')
+    .update(JSON.stringify([key.serverUrl, key.loginName, legacyUrl]))
+    .digest('hex')}`;
+  const at = new Date(Date.now() + 120_000);
+  await saveTaskReminder(key, at, 'Water the plants');
+  await saveTaskReminder(
+    {
+      ...key,
+      taskUrl: 'https://example.test/other/item.ics',
+      listUrl: 'https://example.test/other/',
+    },
+    at,
+    'Other list',
+  );
+  await saveTaskReminder({ ...key, loginName: 'other' }, at, 'Other account');
+  pending.push(pendingRequest(legacyId), pendingRequest(`task-reminder:${'a'.repeat(64)}`));
+
+  await clearListTaskReminders(key, [legacyUrl]);
+  expect(notifications.cancelScheduledNotificationAsync).toHaveBeenCalledTimes(2);
+  expect(notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith(
+    pending[0].identifier,
+  );
+  expect(notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith(legacyId);
 });
 
 it('registers foreground presentation without requesting permissions or changing schedules', async () => {
