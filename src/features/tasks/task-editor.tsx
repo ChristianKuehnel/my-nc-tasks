@@ -10,16 +10,14 @@ import {
   type TaskTime,
 } from '@/services/caldav';
 import { TaskButton, TaskField } from './task-controls';
+import { TaskTimeField } from './task-time-field';
 
-function timeChange(value: string, original: TaskTime | null): TaskTime | null | undefined {
-  const text = value.trim();
-  if (text === (original?.value ?? '')) return undefined;
-  if (text === '') return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return { kind: 'date', value: text };
-  if (text.endsWith('Z')) return { kind: 'utc', value: text };
-  return original?.kind === 'zoned'
-    ? { ...original, value: text }
-    : { kind: 'floating', value: text };
+function sameTime(a: TaskTime | null, b: TaskTime | null): boolean {
+  return (
+    a?.kind === b?.kind &&
+    a?.value === b?.value &&
+    (a?.kind !== 'zoned' || (b?.kind === 'zoned' && a.tzid === b.tzid))
+  );
 }
 
 const frequencies = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'] as const;
@@ -56,8 +54,8 @@ export function TaskEditor({
   const [summary, setSummary] = useState(entry.summary ?? '');
   const [notes, setNotes] = useState(entry.notes ?? '');
   const [priority, setPriority] = useState(entry.priority?.toString() ?? '');
-  const [start, setStart] = useState(entry.start?.value ?? '');
-  const [due, setDue] = useState(entry.due?.value ?? '');
+  const [start, setStart] = useState(entry.start);
+  const [due, setDue] = useState(entry.due);
   const [interval, setInterval] = useState(
     recurrence.kind === 'simple' ? String(recurrence.rule.interval) : '1',
   );
@@ -72,10 +70,8 @@ export function TaskEditor({
   if (notes !== (entry.notes ?? '')) change.notes = notes || null;
   if (priority !== (entry.priority?.toString() ?? ''))
     change.priority = priority.trim() === '' ? null : Number(priority);
-  const newStart = timeChange(start, entry.start);
-  const newDue = timeChange(due, entry.due);
-  if (newStart !== undefined) change.start = newStart;
-  if (newDue !== undefined) change.due = newDue;
+  if (!sameTime(start, entry.start)) change.start = start;
+  if (!sameTime(due, entry.due)) change.due = due;
   const dirty = Object.keys(change).length > 0;
 
   return (
@@ -92,11 +88,10 @@ export function TaskEditor({
             value={priority}
             onChangeText={setPriority}
           />
-          <TaskField label="Start" value={start} onChangeText={setStart} />
-          <TaskField label="Due" value={due} onChangeText={setDue} />
+          <TaskTimeField label="Start" value={start} other={due} busy={busy} onChange={setStart} />
+          <TaskTimeField label="Due" value={due} other={start} busy={busy} onChange={setDue} />
           <Text style={{ color: colors.muted }}>
-            Use YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss. Add Z for UTC. Existing time zones are kept for
-            local date-times.
+            When both are set, use the same date or time type and choose Due after Start.
           </Text>
           <TaskButton
             label={offline ? 'Save offline' : 'Save task'}

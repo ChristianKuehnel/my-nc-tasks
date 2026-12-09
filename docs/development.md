@@ -418,6 +418,12 @@ the new time, not the original time. Schedule another reminder, remove
 it, and check that it does not fire. This check is for local background
 delivery, not remote push or foreground banners.
 
+For Start and Due (#110), open a writable non-recurring task. Set both
+with the native pickers, choose Due after Start, and save. Try both
+all-day and timed values, then clear one field and verify the other is
+unchanged. If testing a task with an existing TZID, verify that editing
+its time preserves the TZID in Nextcloud.
+
 ## Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main`
