@@ -530,7 +530,11 @@ the app's single-session install, including reminders saved by older
 versions. Cleanup waits for in-flight reminder saves and does not
 require Nextcloud connectivity. If cancellation fails, sign-out still
 proceeds and the login screen warns that reminders may still ring.
-Delivered notifications, remote changes, and whole-list deletion are
+After Nextcloud confirms trashing, deleting, or unsubscribing from a
+list, the app cancels pending reminders with the matching hashed account
+and list key. Older reminders lack this key and can only be matched to
+tasks still known in the saved list snapshot. Restoring a list does not
+recreate its reminders. Delivered notifications and remote changes are
 not reconciled. The iOS app registers a foreground notification handler
 at startup, before a task is opened. For scheduled task reminders it
 requests a banner, Notification Center entry, and sound (subject to

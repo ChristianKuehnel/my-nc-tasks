@@ -19,6 +19,7 @@ export function TaskReminder({
   serverUrl,
   loginName,
   taskUrl,
+  listUrl,
   taskTitle,
   completed,
   busy,
@@ -26,6 +27,7 @@ export function TaskReminder({
   serverUrl: string;
   loginName: string;
   taskUrl: string;
+  listUrl: string;
   taskTitle: string | null;
   completed: boolean;
   busy: boolean;
@@ -97,7 +99,7 @@ export function TaskReminder({
                 disabled={busy || working}
                 onPress={() =>
                   void run(async () => {
-                    await saveTaskReminder(key, selection.time, taskTitle);
+                    await saveTaskReminder({ ...key, listUrl }, selection.time, taskTitle);
                     setScheduled(selection.time);
                   })
                 }

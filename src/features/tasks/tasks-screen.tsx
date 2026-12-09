@@ -689,6 +689,7 @@ export function TasksScreen({
                     serverUrl={session.serverUrl}
                     loginName={session.loginName}
                     taskUrl={selected.url}
+                    listUrl={calendar.url}
                     taskTitle={taskEntry(selected).summary}
                     completed={taskEntry(selected).completed}
                     busy={busy}

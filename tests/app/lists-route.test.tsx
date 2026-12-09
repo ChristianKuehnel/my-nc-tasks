@@ -42,6 +42,7 @@ function listsResult(overrides: Partial<UseListsResult>): UseListsResult {
     createError: null,
     isMutating: false,
     mutationError: null,
+    reminderCleanupFailed: false,
     sharingSupported: false,
     isSharing: false,
     shareError: null,
