@@ -407,6 +407,16 @@ For offline creation, enter a title in the saved writable list and tap
 changes**, then reconnect and tap **Sync pending changes**. Verify that
 the new task appears once in the list and in Nextcloud.
 
+### Local reminders on iPhone (#106)
+
+In Expo Go open a task, tap **Remind me**, and enter a time a few minutes
+ahead using `YYYY-MM-DD HH:mm`. Allow notifications when prompted. Close
+and reopen the editor to verify the scheduled time, then change it.
+Switch to airplane mode and lock the phone. Expect one notification at
+the new time, not the original time. Schedule another reminder, remove
+it, and check that it does not fire. This check is for local background
+delivery, not remote push or foreground banners.
+
 ## Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main`

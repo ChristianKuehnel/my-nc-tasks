@@ -504,6 +504,21 @@ if the original PUT succeeded, a conflict can appear on replay rather
 than creating a duplicate. Offline delete, completion, recurrence
 changes, and automatic sync are not included.
 
+### Device-local reminders (#106)
+
+The iOS task editor schedules an explicit, one-time local notification
+independently of the task's due date or CalDAV alarms. iOS stores the
+pending notification and replaces it when the same account/task reminder
+is rescheduled. The editor reads pending requests from iOS when opened.
+The identifier hashes the account and task URL; the notification contains
+no task title or credentials. The UI interprets the entered time in the
+device's current time zone and schedules a fixed instant.
+
+This slice does not reconcile reminders with task completion, deletion,
+sign-out, or remote changes. Remove the reminder explicitly if it is no
+longer needed. Test delivery with the app in the background; foreground
+banner handling, recurring reminders, and remote push are not included.
+
 ## Data safety principles
 
 - iCalendar `VTODO` data round-trips must preserve UIDs, unknown properties,

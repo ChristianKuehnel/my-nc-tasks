@@ -1,0 +1,95 @@
+import { createHash } from 'node:crypto';
+import * as notifications from 'expo-notifications';
+import {
+  formatReminderTime,
+  parseReminderTime,
+  createTaskReminders,
+} from '@/services/notifications/task-reminders';
+
+jest.mock('expo-crypto', () => ({
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  digestStringAsync: jest.fn(),
+}));
+jest.mock('expo-notifications', () => ({
+  IosAuthorizationStatus: { PROVISIONAL: 3 },
+  SchedulableTriggerInputTypes: { DATE: 'date' },
+  getPermissionsAsync: jest.fn(),
+  requestPermissionsAsync: jest.fn(),
+  scheduleNotificationAsync: jest.fn(),
+  getAllScheduledNotificationsAsync: jest.fn(),
+  cancelScheduledNotificationAsync: jest.fn(),
+}));
+
+import { digestStringAsync } from 'expo-crypto';
+
+const { readTaskReminder, removeTaskReminder, saveTaskReminder } = createTaskReminders(
+  async () => notifications,
+);
+
+const key = {
+  serverUrl: 'https://example.test',
+  loginName: 'user',
+  taskUrl: 'https://example.test/task.ics',
+};
+type Permission = Awaited<ReturnType<typeof notifications.getPermissionsAsync>>;
+const allowed: Permission = {
+  granted: true,
+  canAskAgain: true,
+  status: 'granted' as Permission['status'],
+  expires: 'never',
+};
+const denied: Permission = { ...allowed, granted: false, status: 'denied' as Permission['status'] };
+type Request = Parameters<typeof notifications.scheduleNotificationAsync>[0];
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest
+    .mocked(digestStringAsync)
+    .mockImplementation(async (_, value) => createHash('sha256').update(value).digest('hex'));
+});
+
+it('reuses the identifier to replace a reminder, reads it back and cancels it', async () => {
+  const pending = new Map<string, Request>();
+  jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(allowed);
+  jest.mocked(notifications.scheduleNotificationAsync).mockImplementation(async (request) => {
+    pending.set(request.identifier!, request);
+    return request.identifier!;
+  });
+  jest
+    .mocked(notifications.getAllScheduledNotificationsAsync)
+    .mockImplementation(
+      async () =>
+        [...pending.values()] as Awaited<
+          ReturnType<typeof notifications.getAllScheduledNotificationsAsync>
+        >,
+    );
+  jest.mocked(notifications.cancelScheduledNotificationAsync).mockImplementation(async (id) => {
+    pending.delete(id);
+  });
+  const at = new Date(Date.now() + 120_000);
+  const later = new Date(at.getTime() + 120_000);
+  await saveTaskReminder(key, at);
+  await saveTaskReminder(key, later);
+  expect(pending.size).toBe(1);
+  expect(await readTaskReminder(key)).toEqual(later);
+  expect(await readTaskReminder({ ...key, loginName: 'other' })).toBeNull();
+  expect([...pending.values()][0].content.data).toEqual({ remindAt: later.getTime() });
+  await removeTaskReminder(key);
+  expect(await readTaskReminder(key)).toBeNull();
+});
+
+it('does not schedule without permission or for a past instant', async () => {
+  jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(denied);
+  jest.mocked(notifications.requestPermissionsAsync).mockResolvedValue(denied);
+  await expect(saveTaskReminder(key, new Date(0))).rejects.toThrow(/future/);
+  expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
+  await expect(saveTaskReminder(key, new Date(Date.now() + 120_000))).rejects.toThrow(/Settings/);
+  expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+  expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+});
+
+it('rejects invalid local dates and round-trips valid dates', () => {
+  expect(parseReminderTime('2027-02-29 12:00')).toBeNull();
+  expect(parseReminderTime('2028-02-29 25:00')).toBeNull();
+  expect(formatReminderTime(parseReminderTime('2028-02-29 12:30')!)).toBe('2028-02-29 12:30');
+});
