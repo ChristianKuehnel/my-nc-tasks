@@ -511,7 +511,7 @@ independently of the task's due date or CalDAV alarms. iOS stores the
 pending notification and replaces it when the same account/task reminder
 is rescheduled. The editor reads pending requests from iOS when opened.
 The identifier hashes the account and task URL; the notification contains
-no task title or credentials. The UI interprets the entered time in the
+no task title or credentials. The native iOS picker selects a time in the
 device's current time zone and schedules a fixed instant.
 
 This slice does not reconcile reminders with task completion, deletion,

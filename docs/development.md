@@ -409,8 +409,9 @@ the new task appears once in the list and in Nextcloud.
 
 ### Local reminders on iPhone (#106)
 
-In Expo Go open a task, tap **Remind me**, and enter a time a few minutes
-ahead using `YYYY-MM-DD HH:mm`. Allow notifications when prompted. Close
+In Expo Go open a task, tap **Remind me**, and use the native iOS date
+and time picker to choose a time a few minutes ahead. Tap **Save reminder**
+and allow notifications when prompted. Close
 and reopen the editor to verify the scheduled time, then change it.
 Switch to airplane mode and lock the phone. Expect one notification at
 the new time, not the original time. Schedule another reminder, remove

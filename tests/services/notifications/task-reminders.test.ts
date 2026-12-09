@@ -1,10 +1,6 @@
 import { createHash } from 'node:crypto';
 import * as notifications from 'expo-notifications';
-import {
-  formatReminderTime,
-  parseReminderTime,
-  createTaskReminders,
-} from '@/services/notifications/task-reminders';
+import { createTaskReminders } from '@/services/notifications/task-reminders';
 
 jest.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
@@ -86,10 +82,4 @@ it('does not schedule without permission or for a past instant', async () => {
   await expect(saveTaskReminder(key, new Date(Date.now() + 120_000))).rejects.toThrow(/Settings/);
   expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
   expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
-});
-
-it('rejects invalid local dates and round-trips valid dates', () => {
-  expect(parseReminderTime('2027-02-29 12:00')).toBeNull();
-  expect(parseReminderTime('2028-02-29 25:00')).toBeNull();
-  expect(formatReminderTime(parseReminderTime('2028-02-29 12:30')!)).toBe('2028-02-29 12:30');
 });
