@@ -3,6 +3,7 @@ import { CalDAVError } from '@/services/caldav/http';
 import { listTasks } from '@/services/caldav/tasks';
 import type { CalDAVCalendar, CalDAVCredentials } from '@/services/caldav/types';
 import { readCache } from '@/services/storage/read-cache';
+import { reconcileListReminders } from './reconcile-list-reminders';
 
 const STEP_DELAY_MS = 150;
 
@@ -43,8 +44,18 @@ export function createStartupTaskRefresh(
       }
       const previous = await deps.cache.readTasks(credentials, calendar.url);
       if (signal.aborted) return;
+      const startedAt = Date.now();
       const tasks = await deps.list(credentials, calendar, { signal }, previous);
-      if (!signal.aborted) await deps.cache.writeTasks(credentials, calendar.url, tasks, signal);
+      if (signal.aborted) return;
+      await deps.cache.writeTasks(credentials, calendar.url, tasks, signal);
+      await reconcileListReminders(
+        credentials,
+        calendar.url,
+        tasks,
+        previous,
+        startedAt,
+        signal,
+      ).catch(() => undefined);
     } catch (error) {
       if (signal.aborted) return;
       // Stop on connection/session failures rather than sending one doomed

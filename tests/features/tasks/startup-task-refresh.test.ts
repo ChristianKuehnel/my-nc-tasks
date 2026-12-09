@@ -1,6 +1,11 @@
 import { createStartupTaskRefresh } from '@/features/tasks/startup-task-refresh';
+import { reconcileListReminders } from '@/features/tasks/reconcile-list-reminders';
 import { CalDAVError } from '@/services/caldav/http';
 import type { CalDAVCalendar, DiscoveredCalendars } from '@/services/caldav/types';
+
+jest.mock('@/features/tasks/reconcile-list-reminders', () => ({
+  reconcileListReminders: jest.fn().mockResolvedValue(undefined),
+}));
 
 const account = { serverUrl: 'https://example.test', loginName: 'one', appPassword: 'mock' };
 const first: CalDAVCalendar = {
@@ -39,7 +44,10 @@ function setup(calendars = [first, second]) {
   return { ...deps, refresh };
 }
 
-beforeEach(() => jest.useFakeTimers());
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.useFakeTimers();
+});
 afterEach(() => jest.useRealTimers());
 
 it('runs one deferred pass over unique readable task lists, including read-only lists', async () => {
@@ -61,6 +69,14 @@ it('runs one deferred pass over unique readable task lists, including read-only 
   expect(list).toHaveBeenCalledTimes(1);
   expect(list.mock.calls[0][3]).toBe(saved);
   expect(cache.writeTasks).toHaveBeenCalledWith(account, first.url, [], expect.anything());
+  expect(reconcileListReminders).toHaveBeenCalledWith(
+    account,
+    first.url,
+    [],
+    saved,
+    expect.any(Number),
+    expect.anything(),
+  );
   await jest.runOnlyPendingTimersAsync();
   expect(list).toHaveBeenLastCalledWith(account, second, { signal: expect.anything() }, null);
   refresh.setEnabled(false);
@@ -91,6 +107,7 @@ it('aborts active work, ignores late results, and resumes without starting anoth
   finish([]);
   await jest.advanceTimersByTimeAsync(0);
   expect(cache.writeTasks).not.toHaveBeenCalled();
+  expect(reconcileListReminders).not.toHaveBeenCalled();
   await jest.runOnlyPendingTimersAsync();
   expect(list).toHaveBeenLastCalledWith(account, first, { signal: expect.anything() }, null);
   expect(cache.writeTasks).toHaveBeenCalledTimes(1);
@@ -104,6 +121,15 @@ it('skips a failed list without touching its snapshot and continues with the nex
   expect(list).toHaveBeenCalledTimes(2);
   expect(cache.writeTasks).toHaveBeenCalledTimes(1);
   expect(cache.writeTasks).toHaveBeenCalledWith(account, second.url, [], expect.anything());
+  expect(reconcileListReminders).toHaveBeenCalledTimes(1);
+  expect(reconcileListReminders).toHaveBeenCalledWith(
+    account,
+    second.url,
+    [],
+    null,
+    expect.any(Number),
+    expect.anything(),
+  );
 });
 
 it('stops the pass on a session or connection failure', async () => {

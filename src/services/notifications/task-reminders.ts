@@ -4,6 +4,12 @@ import type { NotificationRequest } from 'expo-notifications';
 type ReminderAccount = { serverUrl: string; loginName: string };
 type ReminderKey = ReminderAccount & { taskUrl: string };
 type ReminderList = ReminderAccount & { listUrl: string };
+type ReminderSnapshot = {
+  activeTaskUrls: readonly string[];
+  inactiveTaskUrls: readonly string[];
+  startedAt: number;
+  signal?: AbortSignal;
+};
 const REMINDER_PREFIX = 'task-reminder:';
 
 function isReminderId(id: string): boolean {
@@ -105,7 +111,7 @@ export function createTaskReminders(
       content: {
         title: taskTitle?.trim() || 'Untitled task',
         body: 'Task reminder',
-        data: { remindAt: timestamp, reminderList },
+        data: { remindAt: timestamp, reminderList, savedAt: Date.now() },
       },
       trigger: { type: notifications.SchedulableTriggerInputTypes.DATE, date: at },
     });
@@ -116,14 +122,19 @@ export function createTaskReminders(
     await notifications.cancelScheduledNotificationAsync(await identifier(key));
   }
 
-  async function cancelPending(matches: (request: NotificationRequest) => boolean): Promise<void> {
+  async function cancelPending(
+    select: (
+      pending: NotificationRequest[],
+    ) => NotificationRequest[] | Promise<NotificationRequest[]>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) return;
     const notifications = await load();
     const pending = await notifications.getAllScheduledNotificationsAsync();
-    const ids = new Set(
-      pending
-        .filter((request) => isReminderId(request.identifier) && matches(request))
-        .map(({ identifier }) => identifier),
-    );
+    if (signal?.aborted) return;
+    const matches = await select(pending.filter(({ identifier }) => isReminderId(identifier)));
+    if (signal?.aborted) return;
+    const ids = new Set(matches.map(({ identifier }) => identifier));
     const results = await Promise.allSettled(
       [...ids].map(async (id) => notifications.cancelScheduledNotificationAsync(id)),
     );
@@ -133,7 +144,7 @@ export function createTaskReminders(
   }
 
   function clearPendingTaskReminders(): Promise<void> {
-    return serializeScheduleChange(() => cancelPending(() => true));
+    return serializeScheduleChange(() => cancelPending((pending) => pending));
   }
 
   function clearListTaskReminders(
@@ -145,11 +156,42 @@ export function createTaskReminders(
       const legacyIds = new Set(
         await Promise.all(savedTaskUrls.map((taskUrl) => identifier({ ...key, taskUrl }))),
       );
-      await cancelPending(({ identifier, content }) => {
-        const tag = content.data?.reminderList;
-        return tag === scope || (tag === undefined && legacyIds.has(identifier));
-      });
+      await cancelPending((pending) =>
+        pending.filter(({ identifier, content }) => {
+          const tag = content.data?.reminderList;
+          return tag === scope || (tag === undefined && legacyIds.has(identifier));
+        }),
+      );
     });
+  }
+
+  function reconcileTaskReminders(key: ReminderList, snapshot: ReminderSnapshot): Promise<void> {
+    return serializeScheduleChange(() =>
+      cancelPending(async (pending) => {
+        if (pending.length === 0) return [];
+        const scope = await listKey(key);
+        const candidates = pending.filter(({ content }) => {
+          const tag = content.data?.reminderList;
+          const savedAt = content.data?.savedAt;
+          return (
+            (tag === scope || tag === undefined) &&
+            !(typeof savedAt === 'number' && savedAt >= snapshot.startedAt)
+          );
+        });
+        if (candidates.length === 0) return [];
+        const [activeIds, inactiveIds] = await Promise.all(
+          [snapshot.activeTaskUrls, snapshot.inactiveTaskUrls].map(
+            async (urls) =>
+              new Set(await Promise.all(urls.map((taskUrl) => identifier({ ...key, taskUrl })))),
+          ),
+        );
+        return candidates.filter(({ identifier, content }) =>
+          content.data?.reminderList === scope
+            ? !activeIds.has(identifier)
+            : inactiveIds.has(identifier),
+        );
+      }, snapshot.signal),
+    );
   }
 
   return {
@@ -159,12 +201,14 @@ export function createTaskReminders(
     removeTaskReminder,
     clearPendingTaskReminders,
     clearListTaskReminders,
+    reconcileTaskReminders,
   };
 }
 
 export const {
   clearPendingTaskReminders,
   clearListTaskReminders,
+  reconcileTaskReminders,
   enableForegroundTaskReminders,
   readTaskReminder,
   saveTaskReminder,
