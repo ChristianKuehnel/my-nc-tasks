@@ -33,6 +33,7 @@ export function TaskEditor({
   onSave,
   onRepeat,
   parentPicker,
+  reminder,
   onAddSubtask,
 }: {
   task: DavTask;
@@ -43,6 +44,7 @@ export function TaskEditor({
   onSave: (change: TaskMetadataChange) => void;
   onRepeat: (rule: SimpleTaskRecurrence | null) => void;
   parentPicker?: ReactNode;
+  reminder?: ReactNode;
   onAddSubtask?: (title: string) => void;
 }) {
   const colors = useAuthColors();
@@ -187,6 +189,7 @@ export function TaskEditor({
           )}
         </View>
       )}
+      {reminder}
       <TaskButton label="Close task" disabled={busy} onPress={onClose} />
     </View>
   );

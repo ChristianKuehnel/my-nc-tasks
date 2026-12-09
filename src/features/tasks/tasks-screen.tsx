@@ -36,6 +36,7 @@ import { replayTaskEdits } from '@/services/sync/replay-task-edits';
 import { TaskButton, TaskField } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
+import { TaskReminder } from './task-reminder';
 import { PendingTaskEdits } from './pending-task-edits';
 import { rowHierarchyActions, supportsParentLink, taskHierarchy } from './task-hierarchy';
 import { taskEntry } from './smart-views';
@@ -652,6 +653,16 @@ export function TasksScreen({
               offline={!onlineEdit}
               busy={busy}
               onClose={back}
+              reminder={
+                Platform.OS === 'ios' && (
+                  <TaskReminder
+                    serverUrl={session.serverUrl}
+                    loginName={session.loginName}
+                    taskUrl={selected.url}
+                    busy={busy}
+                  />
+                )
+              }
               onAddSubtask={
                 eligible && onlineEdit && supportsParentLink(selected)
                   ? (summary) =>
