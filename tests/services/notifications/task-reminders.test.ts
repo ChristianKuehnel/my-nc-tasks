@@ -64,22 +64,40 @@ it('reuses the identifier to replace a reminder, reads it back and cancels it', 
   });
   const at = new Date(Date.now() + 120_000);
   const later = new Date(at.getTime() + 120_000);
-  await saveTaskReminder(key, at);
-  await saveTaskReminder(key, later);
+  await saveTaskReminder(key, at, 'Water the plants');
+  expect([...pending.values()][0].content.title).toBe('Water the plants');
+  await saveTaskReminder(key, later, 'Water the seedlings');
   expect(pending.size).toBe(1);
   expect(await readTaskReminder(key)).toEqual(later);
   expect(await readTaskReminder({ ...key, loginName: 'other' })).toBeNull();
-  expect([...pending.values()][0].content.data).toEqual({ remindAt: later.getTime() });
+  expect([...pending.values()][0].content).toEqual({
+    title: 'Water the seedlings',
+    body: 'Task reminder',
+    data: { remindAt: later.getTime() },
+  });
   await removeTaskReminder(key);
   expect(await readTaskReminder(key)).toBeNull();
 });
 
+it.each([null, '   '])(
+  'uses an untitled fallback for a missing or blank title (%p)',
+  async (taskTitle) => {
+    jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(allowed);
+    await saveTaskReminder(key, new Date(Date.now() + 120_000), taskTitle);
+    expect(notifications.scheduleNotificationAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.objectContaining({ title: 'Untitled task' }) }),
+    );
+  },
+);
+
 it('does not schedule without permission or for a past instant', async () => {
   jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(denied);
   jest.mocked(notifications.requestPermissionsAsync).mockResolvedValue(denied);
-  await expect(saveTaskReminder(key, new Date(0))).rejects.toThrow(/future/);
+  await expect(saveTaskReminder(key, new Date(0), 'Water the plants')).rejects.toThrow(/future/);
   expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
-  await expect(saveTaskReminder(key, new Date(Date.now() + 120_000))).rejects.toThrow(/Settings/);
+  await expect(
+    saveTaskReminder(key, new Date(Date.now() + 120_000), 'Water the plants'),
+  ).rejects.toThrow(/Settings/);
   expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
   expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });

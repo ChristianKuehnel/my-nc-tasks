@@ -513,9 +513,13 @@ The iOS task editor schedules an explicit, one-time local notification
 independently of the task's due date or CalDAV alarms. iOS stores the
 pending notification and replaces it when the same account/task reminder
 is rescheduled. The editor reads pending requests from iOS when opened.
-The identifier hashes the account and task URL; the notification contains
-no task title or credentials. The native iOS picker selects a time in the
-device's current time zone and schedules a fixed instant.
+The identifier hashes the account and task URL. The notification heading
+uses the task title at the time the reminder is saved, or **Untitled task**
+if it is missing or blank. No credentials are included. iOS notification
+settings control lock-screen visibility. Pending notifications keep their
+original text after app updates or task renames until the reminder is
+saved again. The native iOS picker selects a time in the device's current
+time zone and schedules a fixed instant.
 
 This slice does not reconcile reminders with task completion, deletion,
 sign-out, or remote changes. Remove the reminder explicitly if it is no

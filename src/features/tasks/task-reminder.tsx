@@ -19,11 +19,13 @@ export function TaskReminder({
   serverUrl,
   loginName,
   taskUrl,
+  taskTitle,
   busy,
 }: {
   serverUrl: string;
   loginName: string;
   taskUrl: string;
+  taskTitle: string | null;
   busy: boolean;
 }) {
   const colors = useAuthColors();
@@ -90,7 +92,7 @@ export function TaskReminder({
             disabled={busy || working}
             onPress={() =>
               void run(async () => {
-                await saveTaskReminder(key, selection.time);
+                await saveTaskReminder(key, selection.time, taskTitle);
                 setScheduled(selection.time);
               })
             }
