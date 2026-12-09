@@ -19,20 +19,28 @@ export default function RootScreen() {
   const colors = useAuthColors();
   useStartupTaskRefresh(auth.status === 'authenticated' ? auth.session : null);
 
-  if (auth.status === 'restoring') {
+  if (auth.status === 'restoring' || auth.status === 'signing-out') {
     return (
       <View
         style={[styles.loading, { backgroundColor: colors.background }]}
         accessibilityLiveRegion="polite"
       >
         <ActivityIndicator size="large" color={colors.action} />
-        <Text style={[styles.loadingText, { color: colors.muted }]}>Loading…</Text>
+        <Text style={[styles.loadingText, { color: colors.muted }]}>
+          {auth.status === 'signing-out' ? 'Logging out…' : 'Loading…'}
+        </Text>
       </View>
     );
   }
 
   if (auth.status === 'authenticated' && auth.session) {
-    return <AuthenticatedScreen session={auth.session} onLogout={() => void auth.logout()} />;
+    return (
+      <AuthenticatedScreen
+        session={auth.session}
+        error={auth.error}
+        onLogout={() => void auth.logout()}
+      />
+    );
   }
 
   return (

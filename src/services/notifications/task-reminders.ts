@@ -3,6 +3,10 @@ import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 type ReminderKey = { serverUrl: string; loginName: string; taskUrl: string };
 const REMINDER_PREFIX = 'task-reminder:';
 
+function isReminderId(id: string): boolean {
+  return id.startsWith(REMINDER_PREFIX) && /^[0-9a-f]{64}$/.test(id.slice(REMINDER_PREFIX.length));
+}
+
 async function identifier({ serverUrl, loginName, taskUrl }: ReminderKey) {
   const hash = await digestStringAsync(
     CryptoDigestAlgorithm.SHA256,
@@ -14,6 +18,14 @@ async function identifier({ serverUrl, loginName, taskUrl }: ReminderKey) {
 export function createTaskReminders(
   load: () => Promise<typeof import('expo-notifications')> = () => import('expo-notifications'),
 ) {
+  let pendingScheduleChange = Promise.resolve();
+
+  function serializeScheduleChange(change: () => Promise<void>): Promise<void> {
+    const result = pendingScheduleChange.then(change);
+    pendingScheduleChange = result.catch(() => undefined);
+    return result;
+  }
+
   async function enableForegroundTaskReminders(): Promise<void> {
     const notifications = await load();
     notifications.setNotificationHandler({
@@ -25,8 +37,7 @@ export function createTaskReminders(
         // its pending-request API. Our own IDs never contain a slash.
         const id = request.identifier.slice(request.identifier.lastIndexOf('/') + 1);
         const isTaskReminder =
-          id.startsWith(REMINDER_PREFIX) &&
-          /^[0-9a-f]{64}$/.test(id.slice(REMINDER_PREFIX.length)) &&
+          isReminderId(id) &&
           !isPush &&
           typeof timestamp === 'number' &&
           Number.isFinite(timestamp);
@@ -48,7 +59,11 @@ export function createTaskReminders(
     return typeof timestamp === 'number' && Number.isFinite(timestamp) ? new Date(timestamp) : null;
   }
 
-  async function saveTaskReminder(
+  function saveTaskReminder(key: ReminderKey, at: Date, taskTitle: string | null): Promise<void> {
+    return serializeScheduleChange(() => scheduleTaskReminder(key, at, taskTitle));
+  }
+
+  async function scheduleTaskReminder(
     key: ReminderKey,
     at: Date,
     taskTitle: string | null,
@@ -84,10 +99,34 @@ export function createTaskReminders(
     const notifications = await load();
     await notifications.cancelScheduledNotificationAsync(await identifier(key));
   }
-  return { enableForegroundTaskReminders, readTaskReminder, saveTaskReminder, removeTaskReminder };
+
+  function clearPendingTaskReminders(): Promise<void> {
+    return serializeScheduleChange(async () => {
+      const notifications = await load();
+      const pending = await notifications.getAllScheduledNotificationsAsync();
+      // The app stores one session. Match legacy and current reminder IDs
+      // without changing their format or clearing unrelated notifications.
+      const ids = new Set(pending.map(({ identifier }) => identifier).filter(isReminderId));
+      const results = await Promise.allSettled(
+        [...ids].map(async (id) => notifications.cancelScheduledNotificationAsync(id)),
+      );
+      if (results.some(({ status }) => status === 'rejected')) {
+        throw new Error('Could not cancel all task reminders.');
+      }
+    });
+  }
+
+  return {
+    enableForegroundTaskReminders,
+    readTaskReminder,
+    saveTaskReminder,
+    removeTaskReminder,
+    clearPendingTaskReminders,
+  };
 }
 
 export const {
+  clearPendingTaskReminders,
   enableForegroundTaskReminders,
   readTaskReminder,
   saveTaskReminder,

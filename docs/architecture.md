@@ -525,8 +525,13 @@ After Nextcloud confirms an in-app completion or deletion, iOS cancels
 that task's pending reminder. Failed writes leave reminders alone; a
 failed cancellation shows a separate warning. Reopening does not restore
 the schedule. Completed tasks can remove an existing reminder but cannot
-set one. Sign-out, remote changes, and whole-list deletion do not
-reconcile reminders. The iOS app registers a foreground notification handler
+set one. Signing out clears pending task reminders on this iPhone for
+the app's single-session install, including reminders saved by older
+versions. Cleanup waits for in-flight reminder saves and does not
+require Nextcloud connectivity. If cancellation fails, sign-out still
+proceeds and the login screen warns that reminders may still ring.
+Delivered notifications, remote changes, and whole-list deletion are
+not reconciled. The iOS app registers a foreground notification handler
 at startup, before a task is opened. For scheduled task reminders it
 requests a banner, Notification Center entry, and sound (subject to
 iOS settings), without changing the app badge. The handler recognizes

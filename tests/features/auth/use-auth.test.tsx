@@ -1,4 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { Platform } from 'react-native';
+import { clearPendingTaskReminders } from '@/services/notifications/task-reminders';
+
+jest.mock('@/services/notifications/task-reminders', () => ({
+  clearPendingTaskReminders: jest.fn(),
+}));
 
 jest.mock('expo-web-browser', () => ({
   openAuthSessionAsync: jest.fn(),
@@ -73,8 +79,10 @@ describe('useAuth', () => {
     load.mockResolvedValue(null);
     save.mockResolvedValue(undefined);
     clear.mockResolvedValue(undefined);
+    jest.mocked(clearPendingTaskReminders).mockResolvedValue(undefined);
     openAuth.mockResolvedValue({ type: 'dismissed' });
   });
+  afterEach(() => jest.restoreAllMocks());
 
   it('starts in `restoring` and settles to `unauthenticated` without a stored session', async () => {
     // Deferred restore so the `restoring` state is observable (the async
@@ -195,6 +203,7 @@ describe('useAuth', () => {
   });
 
   it('logout: clears the stored session and returns to unauthenticated', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
     load.mockResolvedValue(STORED);
     const { result } = await renderHook(() => useAuth());
     await waitFor(() => expect(result.current.status).toBe('authenticated'));
@@ -204,7 +213,37 @@ describe('useAuth', () => {
     });
 
     expect(clear).toHaveBeenCalled();
+    expect(clearPendingTaskReminders).toHaveBeenCalledTimes(1);
     expect(result.current.status).toBe('unauthenticated');
     expect(result.current.session).toBeNull();
+  });
+
+  it('logout: waits for native cleanup and signs out with a warning if it fails', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    let failCleanup!: (error: Error) => void;
+    jest.mocked(clearPendingTaskReminders).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failCleanup = reject;
+      }),
+    );
+    load.mockResolvedValue(STORED);
+    const { result } = await renderHook(() => useAuth());
+    await waitFor(() => expect(result.current.status).toBe('authenticated'));
+    let logout!: Promise<void>;
+    await act(async () => {
+      logout = result.current.logout();
+      await result.current.logout();
+    });
+    expect(result.current.status).toBe('signing-out');
+    expect(clearPendingTaskReminders).toHaveBeenCalledTimes(1);
+    expect(clear).not.toHaveBeenCalled();
+    await act(async () => {
+      failCleanup(new Error('Native failure'));
+      await logout;
+    });
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(result.current.session).toBeNull();
+    expect(result.current.status).toBe('unauthenticated');
+    expect(result.current.error).toMatch(/Some task reminders may still ring/);
   });
 });

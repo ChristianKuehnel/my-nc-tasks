@@ -19,8 +19,13 @@ jest.mock('expo-notifications', () => ({
 
 import { digestStringAsync } from 'expo-crypto';
 
-const { enableForegroundTaskReminders, readTaskReminder, removeTaskReminder, saveTaskReminder } =
-  createTaskReminders(async () => notifications);
+const {
+  clearPendingTaskReminders,
+  enableForegroundTaskReminders,
+  readTaskReminder,
+  removeTaskReminder,
+  saveTaskReminder,
+} = createTaskReminders(async () => notifications);
 
 const key = {
   serverUrl: 'https://example.test',
@@ -100,6 +105,55 @@ it('does not schedule without permission or for a past instant', async () => {
   ).rejects.toThrow(/Settings/);
   expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
   expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+});
+
+function pendingRequest(identifier: string): notifications.NotificationRequest {
+  return {
+    identifier,
+    content: {
+      title: 'Water the plants',
+      subtitle: null,
+      body: 'Task reminder',
+      categoryIdentifier: null,
+      sound: 'default',
+      threadIdentifier: null,
+    },
+    trigger: null,
+  };
+}
+
+it('clears only task reminders, including a save still in progress when sign-out starts', async () => {
+  const legacyId = `task-reminder:${'a'.repeat(64)}`;
+  const pending = [pendingRequest(legacyId), pendingRequest('unrelated')];
+  jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(allowed);
+  jest
+    .mocked(notifications.scheduleNotificationAsync)
+    .mockImplementation(async ({ identifier }) => {
+      pending.push(pendingRequest(identifier!));
+      return identifier!;
+    });
+  jest
+    .mocked(notifications.getAllScheduledNotificationsAsync)
+    .mockImplementation(async () => [...pending]);
+
+  const saving = saveTaskReminder(key, new Date(Date.now() + 120_000), 'Water the plants');
+  await Promise.all([saving, clearPendingTaskReminders()]);
+  const [request] = jest.mocked(notifications.scheduleNotificationAsync).mock.calls[0];
+  expect(notifications.cancelScheduledNotificationAsync).toHaveBeenCalledTimes(2);
+  expect(notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith(legacyId);
+  expect(notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith(request.identifier);
+});
+
+it('attempts every task reminder cancellation before reporting a failure', async () => {
+  const ids = [`task-reminder:${'a'.repeat(64)}`, `task-reminder:${'b'.repeat(64)}`];
+  jest
+    .mocked(notifications.getAllScheduledNotificationsAsync)
+    .mockResolvedValue(ids.map(pendingRequest));
+  jest.mocked(notifications.cancelScheduledNotificationAsync).mockRejectedValueOnce(new Error());
+  await expect(clearPendingTaskReminders()).rejects.toThrow('Could not cancel all task reminders.');
+  expect(jest.mocked(notifications.cancelScheduledNotificationAsync).mock.calls).toEqual(
+    ids.map((id) => [id]),
+  );
 });
 
 it('registers foreground presentation without requesting permissions or changing schedules', async () => {
