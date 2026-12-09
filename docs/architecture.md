@@ -523,8 +523,11 @@ time zone and schedules a fixed instant.
 
 This slice does not reconcile reminders with task completion, deletion,
 sign-out, or remote changes. Remove the reminder explicitly if it is no
-longer needed. Test delivery with the app in the background; foreground
-banner handling, recurring reminders, and remote push are not included.
+longer needed. The iOS app registers a foreground notification handler
+at startup, before a task is opened. For scheduled task reminders it
+requests a banner, Notification Center entry, and sound (subject to
+iOS settings), without changing the app badge. Background presentation
+is unchanged. Recurring reminders and remote push are not included.
 
 ## Data safety principles
 

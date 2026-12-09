@@ -251,6 +251,7 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
   - **Editor and queue UI (#79):** save basic edits offline, sync explicitly, and review or discard conflicting local edits. Automatic sync, merge resolution, and offline delete remain separate.
   - **Offline creation (#88):** add tasks to previously loaded writable lists, with a stable UID and a create-only precondition on replay.
 - **PR 3.5 — Local notification scheduling:** Expo Notifications, permissions, add/update/cancel/reschedule reminders, airplane mode, restart reconciliation. Distinguish due dates from actual reminder/`VALARM` semantics; document timezone and iOS limits.
+  - **Foreground delivery (#114):** register the iOS presentation handler on startup without opening a task or changing the background schedule.
 - **PR 3.6 — Offline and resilience testing:** airplane-mode and reconnect tests, process restart, conflict and failure injection. Real-device results documented.
 
 **Acceptance:** Previously synchronized tasks remain available offline; local edits persist and sync on reconnect without silent data loss; local reminders fire without connectivity. External-device changes cannot be guaranteed to arrive before their reminder times without timely synchronization.

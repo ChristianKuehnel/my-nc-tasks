@@ -2,8 +2,9 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 import { TaskNavigationProvider } from '@/features/tasks/task-navigation';
+import { enableForegroundTaskReminders } from '@/services/notifications/task-reminders';
 
 // Keep the native splash screen visible until the first render, so users
 // never see a flash of unstyled content.
@@ -14,6 +15,14 @@ export default function RootLayout() {
 
   useEffect(() => {
     void SplashScreen.hideAsync();
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'ios') {
+      // Register for the lifetime of the app, even before a task is opened.
+      // Keep startup usable if the native notifications module is unavailable.
+      void enableForegroundTaskReminders().catch(() => undefined);
+    }
   }, []);
 
   return (

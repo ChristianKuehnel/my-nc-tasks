@@ -1,18 +1,41 @@
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 
 type ReminderKey = { serverUrl: string; loginName: string; taskUrl: string };
+const REMINDER_PREFIX = 'task-reminder:';
 
 async function identifier({ serverUrl, loginName, taskUrl }: ReminderKey) {
   const hash = await digestStringAsync(
     CryptoDigestAlgorithm.SHA256,
     JSON.stringify([serverUrl, loginName, taskUrl]),
   );
-  return `task-reminder:${hash}`;
+  return `${REMINDER_PREFIX}${hash}`;
 }
 
 export function createTaskReminders(
   load: () => Promise<typeof import('expo-notifications')> = () => import('expo-notifications'),
 ) {
+  async function enableForegroundTaskReminders(): Promise<void> {
+    const notifications = await load();
+    notifications.setNotificationHandler({
+      handleNotification: async ({ request }) => {
+        const timestamp = request.content.data?.remindAt;
+        const { trigger } = request;
+        const isPush = trigger !== null && 'type' in trigger && trigger.type === 'push';
+        const isTaskReminder =
+          request.identifier.startsWith(REMINDER_PREFIX) &&
+          !isPush &&
+          typeof timestamp === 'number' &&
+          Number.isFinite(timestamp);
+        return {
+          shouldShowBanner: isTaskReminder,
+          shouldShowList: isTaskReminder,
+          shouldPlaySound: isTaskReminder,
+          shouldSetBadge: false,
+        };
+      },
+    });
+  }
+
   async function readTaskReminder(key: ReminderKey): Promise<Date | null> {
     const notifications = await load();
     const id = await identifier(key);
@@ -57,7 +80,12 @@ export function createTaskReminders(
     const notifications = await load();
     await notifications.cancelScheduledNotificationAsync(await identifier(key));
   }
-  return { readTaskReminder, saveTaskReminder, removeTaskReminder };
+  return { enableForegroundTaskReminders, readTaskReminder, saveTaskReminder, removeTaskReminder };
 }
 
-export const { readTaskReminder, saveTaskReminder, removeTaskReminder } = createTaskReminders();
+export const {
+  enableForegroundTaskReminders,
+  readTaskReminder,
+  saveTaskReminder,
+  removeTaskReminder,
+} = createTaskReminders();

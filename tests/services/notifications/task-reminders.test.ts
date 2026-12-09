@@ -8,19 +8,19 @@ jest.mock('expo-crypto', () => ({
 }));
 jest.mock('expo-notifications', () => ({
   IosAuthorizationStatus: { PROVISIONAL: 3 },
-  SchedulableTriggerInputTypes: { DATE: 'date' },
+  SchedulableTriggerInputTypes: { DATE: 'date', TIME_INTERVAL: 'timeInterval' },
   getPermissionsAsync: jest.fn(),
   requestPermissionsAsync: jest.fn(),
   scheduleNotificationAsync: jest.fn(),
   getAllScheduledNotificationsAsync: jest.fn(),
   cancelScheduledNotificationAsync: jest.fn(),
+  setNotificationHandler: jest.fn(),
 }));
 
 import { digestStringAsync } from 'expo-crypto';
 
-const { readTaskReminder, removeTaskReminder, saveTaskReminder } = createTaskReminders(
-  async () => notifications,
-);
+const { enableForegroundTaskReminders, readTaskReminder, removeTaskReminder, saveTaskReminder } =
+  createTaskReminders(async () => notifications);
 
 const key = {
   serverUrl: 'https://example.test',
@@ -99,5 +99,53 @@ it('does not schedule without permission or for a past instant', async () => {
     saveTaskReminder(key, new Date(Date.now() + 120_000), 'Water the plants'),
   ).rejects.toThrow(/Settings/);
   expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+  expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+});
+
+it('registers foreground presentation without requesting permissions or changing schedules', async () => {
+  await enableForegroundTaskReminders();
+  const [handler] = jest.mocked(notifications.setNotificationHandler).mock.calls[0];
+  const payload: notifications.Notification = {
+    date: 1_800_000_000_000,
+    request: {
+      identifier: `task-reminder:${'a'.repeat(64)}`,
+      content: {
+        title: 'Water the plants',
+        subtitle: null,
+        body: 'Task reminder',
+        categoryIdentifier: null,
+        sound: 'default',
+        threadIdentifier: null,
+        data: { remindAt: 1_800_000_000_000 },
+      },
+      trigger: {
+        type: notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: 120,
+        repeats: false,
+      },
+    },
+  };
+  const presented = {
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  };
+  await expect(handler!.handleNotification(payload)).resolves.toEqual(presented);
+  const ignored = {
+    shouldShowBanner: false,
+    shouldShowList: false,
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+  };
+  const ignoredRequests: notifications.NotificationRequest[] = [
+    { ...payload.request, identifier: 'other' },
+    { ...payload.request, content: { ...payload.request.content, data: {} } },
+    { ...payload.request, trigger: { type: 'push', payload: {} } },
+  ];
+  for (const request of ignoredRequests) {
+    await expect(handler!.handleNotification({ ...payload, request })).resolves.toEqual(ignored);
+  }
+  expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
   expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
