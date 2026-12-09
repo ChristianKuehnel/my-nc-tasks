@@ -21,7 +21,11 @@ export function createTaskReminders(
     return typeof timestamp === 'number' && Number.isFinite(timestamp) ? new Date(timestamp) : null;
   }
 
-  async function saveTaskReminder(key: ReminderKey, at: Date): Promise<void> {
+  async function saveTaskReminder(
+    key: ReminderKey,
+    at: Date,
+    taskTitle: string | null,
+  ): Promise<void> {
     const timestamp = at.getTime();
     if (!Number.isFinite(timestamp) || timestamp <= Date.now()) {
       throw new Error('Choose a time in the future.');
@@ -41,8 +45,8 @@ export function createTaskReminders(
     await notifications.scheduleNotificationAsync({
       identifier: await identifier(key),
       content: {
-        title: 'Task reminder',
-        body: 'You have a reminder in my-nc-tasks.',
+        title: taskTitle?.trim() || 'Untitled task',
+        body: 'Task reminder',
         data: { remindAt: timestamp },
       },
       trigger: { type: notifications.SchedulableTriggerInputTypes.DATE, date: at },

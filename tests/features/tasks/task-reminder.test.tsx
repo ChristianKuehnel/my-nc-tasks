@@ -38,17 +38,22 @@ const key = {
   taskUrl: 'https://example.test/task.ics',
 };
 
-it('preselects an existing reminder and explicitly saves the selected date and time', async () => {
+it('preselects an existing reminder and explicitly saves the selected time and task title', async () => {
   const scheduled = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 5 * 60_000);
   jest.mocked(readTaskReminder).mockResolvedValue(scheduled);
-  await render(<TaskReminder {...key} busy={false} />);
+  const taskTitle = 'Water the plants';
+  await render(<TaskReminder {...key} taskTitle={taskTitle} busy={false} />);
   await fireEvent.press(screen.getByRole('button', { name: 'Remind me' }));
   const picker = await screen.findByRole('button', { name: 'Mock native picker' });
   expect(picker).toHaveProp('accessibilityValue', { text: scheduled.toISOString() });
   await fireEvent.press(picker);
   expect(saveTaskReminder).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole('button', { name: 'Save reminder' }));
-  expect(saveTaskReminder).toHaveBeenCalledWith(key, new Date(scheduled.getTime() + 60_000));
+  expect(saveTaskReminder).toHaveBeenCalledWith(
+    key,
+    new Date(scheduled.getTime() + 60_000),
+    taskTitle,
+  );
   await fireEvent.press(screen.getByRole('button', { name: 'Remove reminder' }));
   expect(removeTaskReminder).toHaveBeenCalledWith(key);
 });

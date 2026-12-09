@@ -414,9 +414,13 @@ and time picker to choose a time a few minutes ahead. Tap **Save reminder**
 and allow notifications when prompted. Close
 and reopen the editor to verify the scheduled time, then change it.
 Switch to airplane mode and lock the phone. Expect one notification at
-the new time, not the original time. Schedule another reminder, remove
-it, and check that it does not fire. This check is for local background
-delivery, not remote push or foreground banners.
+the new time, not the original time. Check that the notification heading
+matches the task title in Notification Center; iOS notification settings
+control what is shown while the phone is locked. To update an existing
+reminder with generic text or an older title, open **Remind me** and tap
+**Save reminder** again. Schedule another reminder, remove it, and check
+that it does not fire. This check is for local background delivery, not
+remote push or foreground banners.
 
 For Start and Due (#110), open a writable non-recurring task. Set both
 with the native pickers, choose Due after Start, and save. Try both
