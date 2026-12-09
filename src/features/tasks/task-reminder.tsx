@@ -1,14 +1,19 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import {
-  formatReminderTime,
-  parseReminderTime,
   readTaskReminder,
   removeTaskReminder,
   saveTaskReminder,
 } from '@/services/notifications/task-reminders';
-import { TaskButton, TaskField } from './task-controls';
+import { TaskButton } from './task-controls';
+
+const MINUTE = 60_000;
+
+function nextMinute() {
+  return new Date(Math.floor(Date.now() / MINUTE) * MINUTE + MINUTE);
+}
 
 export function TaskReminder({
   serverUrl,
@@ -25,7 +30,7 @@ export function TaskReminder({
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [scheduled, setScheduled] = useState<Date | null>(null);
-  const [time, setTime] = useState('');
+  const [selection, setSelection] = useState<{ minimum: Date; time: Date } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const key = { serverUrl, loginName, taskUrl };
 
@@ -53,28 +58,40 @@ export function TaskReminder({
             : void run(async () => {
                 const current = await readTaskReminder(key);
                 setScheduled(current);
-                setTime(current ? formatReminderTime(current) : '');
+                const minimum = nextMinute();
+                setSelection({
+                  minimum,
+                  time:
+                    current && current >= minimum
+                      ? current
+                      : new Date(minimum.getTime() + 4 * MINUTE),
+                });
                 setOpen(true);
               })
         }
       />
-      {open && (
+      {open && selection && (
         <>
           <Text style={{ color: colors.muted }}>
-            {scheduled ? `Scheduled: ${formatReminderTime(scheduled)}. ` : ''}
-            This iPhone only. Enter YYYY-MM-DD HH:mm in your local time.
+            {scheduled ? `Scheduled: ${scheduled.toLocaleString()}. ` : ''}
+            This iPhone only.
           </Text>
-          <TaskField label="Reminder time" value={time} onChangeText={setTime} />
+          <DateTimePicker
+            accessibilityLabel="Reminder date and time"
+            mode="datetime"
+            display="compact"
+            value={selection.time}
+            minimumDate={selection.minimum}
+            disabled={busy || working}
+            onValueChange={(_, time) => setSelection({ ...selection, time })}
+          />
           <TaskButton
             label="Save reminder"
-            disabled={busy || working || !time.trim()}
+            disabled={busy || working}
             onPress={() =>
               void run(async () => {
-                const date = parseReminderTime(time);
-                if (!date) throw new Error('Enter a valid local date and time: YYYY-MM-DD HH:mm.');
-                await saveTaskReminder(key, date);
-                setScheduled(date);
-                setTime(formatReminderTime(date));
+                await saveTaskReminder(key, selection.time);
+                setScheduled(selection.time);
               })
             }
           />
@@ -86,7 +103,6 @@ export function TaskReminder({
                 void run(async () => {
                   await removeTaskReminder(key);
                   setScheduled(null);
-                  setTime('');
                 })
               }
             />

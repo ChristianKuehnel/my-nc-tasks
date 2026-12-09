@@ -1,0 +1,54 @@
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import { TaskReminder } from '@/features/tasks/task-reminder';
+import {
+  readTaskReminder,
+  removeTaskReminder,
+  saveTaskReminder,
+} from '@/services/notifications/task-reminders';
+
+jest.mock('@react-native-community/datetimepicker', () => {
+  const { Pressable } = jest.requireActual('react-native') as typeof import('react-native');
+  return function MockPicker({
+    value,
+    onValueChange,
+  }: {
+    value: Date;
+    onValueChange: (event: object, date: Date) => void;
+  }) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Mock native picker"
+        accessibilityValue={{ text: value.toISOString() }}
+        onPress={() => onValueChange({}, new Date(value.getTime() + 60_000))}
+      />
+    );
+  };
+});
+
+jest.mock('@/services/notifications/task-reminders', () => ({
+  readTaskReminder: jest.fn(),
+  removeTaskReminder: jest.fn(),
+  saveTaskReminder: jest.fn(),
+}));
+
+const key = {
+  serverUrl: 'https://example.test',
+  loginName: 'user',
+  taskUrl: 'https://example.test/task.ics',
+};
+
+it('preselects an existing reminder and explicitly saves the selected date and time', async () => {
+  const scheduled = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 5 * 60_000);
+  jest.mocked(readTaskReminder).mockResolvedValue(scheduled);
+  await render(<TaskReminder {...key} busy={false} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Remind me' }));
+  const picker = await screen.findByRole('button', { name: 'Mock native picker' });
+  expect(picker).toHaveProp('accessibilityValue', { text: scheduled.toISOString() });
+  await fireEvent.press(picker);
+  expect(saveTaskReminder).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Save reminder' }));
+  expect(saveTaskReminder).toHaveBeenCalledWith(key, new Date(scheduled.getTime() + 60_000));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remove reminder' }));
+  expect(removeTaskReminder).toHaveBeenCalledWith(key);
+});
