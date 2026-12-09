@@ -1,7 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Alert, Platform } from 'react-native';
 import { TasksScreen } from '@/features/tasks/tasks-screen';
 import * as service from '@/services/caldav';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
+import { removeTaskReminder, saveTaskReminder } from '@/services/notifications/task-reminders';
 import { readCache } from '@/services/storage/read-cache';
 import { taskEditQueue } from '@/services/storage/task-edit-queue';
 import { replayTaskEdits } from '@/services/sync/replay-task-edits';
@@ -15,6 +17,11 @@ jest.mock('@/services/storage/task-edit-queue', () => ({
   },
 }));
 jest.mock('@/services/sync/replay-task-edits', () => ({ replayTaskEdits: jest.fn() }));
+jest.mock('@/services/notifications/task-reminders', () => ({
+  readTaskReminder: jest.fn(),
+  removeTaskReminder: jest.fn(),
+  saveTaskReminder: jest.fn(),
+}));
 
 jest.mock('@/services/storage/read-cache', () => ({
   readCache: { readTasks: jest.fn(), writeTasks: jest.fn() },
@@ -25,6 +32,7 @@ jest.mock('@/services/caldav', () => ({
   listTasks: jest.fn(),
   createTask: jest.fn(),
   updateTask: jest.fn(),
+  deleteTask: jest.fn(),
   updateTaskRecurrence: jest.fn(),
   setTaskParent: jest.fn(),
   createSubtask: jest.fn(),
@@ -50,6 +58,11 @@ const item = {
     'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:item\r\nSUMMARY:Buy milk\r\nEND:VTODO\r\nEND:VCALENDAR\r\n',
   ),
 };
+const reminderKey = {
+  serverUrl: session.serverUrl,
+  loginName: session.loginName,
+  taskUrl: item.url,
+};
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -57,6 +70,8 @@ beforeEach(() => {
   jest.mocked(service.listTasks).mockResolvedValue([item]);
   jest.mocked(taskEditQueue.list).mockResolvedValue([]);
 });
+
+afterEach(() => jest.restoreAllMocks());
 
 it('queues a cached edit with its original revision without attempting a server write', async () => {
   const onBack = jest.fn();
@@ -438,6 +453,7 @@ it('opens a read-only list without offering writes', async () => {
 });
 
 it('shows completion in the row and lets the circle complete or reopen the task', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
   const completedItem = {
     ...item,
     etag: '"2"',
@@ -445,7 +461,9 @@ it('shows completion in the row and lets the circle complete or reopen the task'
       item.resource.serialize().replace('END:VTODO', 'STATUS:COMPLETED\r\nEND:VTODO'),
     ),
   };
-  jest.mocked(service.updateTask).mockResolvedValue(undefined);
+  jest.mocked(service.updateTask).mockImplementationOnce(async () => {
+    expect(removeTaskReminder).not.toHaveBeenCalled();
+  });
   jest
     .mocked(service.listTasks)
     .mockResolvedValueOnce([item])
@@ -488,6 +506,41 @@ it('shows completion in the row and lets the circle complete or reopen the task'
     await screen.findByRole('checkbox', { name: 'Complete Buy milk', checked: false }),
   ).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: 'Completed tasks (1)' })).toBeNull();
+  expect(removeTaskReminder).toHaveBeenCalledTimes(1);
+  expect(removeTaskReminder).toHaveBeenCalledWith(reminderKey);
+  expect(saveTaskReminder).not.toHaveBeenCalled();
+});
+
+it('keeps the reminder when Nextcloud rejects completion', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  jest.mocked(service.updateTask).mockRejectedValue(new Error('Task changed on the server.'));
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await fireEvent.press(await screen.findByRole('checkbox', { name: 'Complete Buy milk' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Task changed on the server.');
+  expect(removeTaskReminder).not.toHaveBeenCalled();
+});
+
+it('refreshes after confirmed deletion even if iOS cannot cancel the reminder', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.mocked(service.deleteTask).mockImplementation(async () => {
+    expect(removeTaskReminder).not.toHaveBeenCalled();
+  });
+  jest.mocked(removeTaskReminder).mockRejectedValue(new Error('Native cancellation failed'));
+  jest.mocked(service.listTasks).mockResolvedValueOnce([item]).mockResolvedValueOnce([]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Actions for Buy milk' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Delete Buy milk' }));
+  expect(service.deleteTask).not.toHaveBeenCalled();
+  const confirm = alert.mock.calls[0][2]?.find(({ text }) => text === 'Delete');
+  await act(async () => confirm?.onPress?.());
+  expect(service.deleteTask).toHaveBeenCalledWith(session, calendar, item, undefined);
+  expect(removeTaskReminder).toHaveBeenCalledWith(reminderKey);
+  expect(await screen.findByText('No tasks yet.')).toBeOnTheScreen();
+  expect(
+    screen.getByText('Task change saved, but its reminder may still ring on this iPhone.'),
+  ).toBeOnTheScreen();
+  expect(screen.queryByText('Native cancellation failed')).toBeNull();
 });
 
 it('starts with completed tasks collapsed and shows the chevron for the next action', async () => {

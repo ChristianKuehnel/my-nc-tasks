@@ -521,9 +521,12 @@ original text after app updates or task renames until the reminder is
 saved again. The native iOS picker selects a time in the device's current
 time zone and schedules a fixed instant.
 
-This slice does not reconcile reminders with task completion, deletion,
-sign-out, or remote changes. Remove the reminder explicitly if it is no
-longer needed. The iOS app registers a foreground notification handler
+After Nextcloud confirms an in-app completion or deletion, iOS cancels
+that task's pending reminder. Failed writes leave reminders alone; a
+failed cancellation shows a separate warning. Reopening does not restore
+the schedule. Completed tasks can remove an existing reminder but cannot
+set one. Sign-out, remote changes, and whole-list deletion do not
+reconcile reminders. The iOS app registers a foreground notification handler
 at startup, before a task is opened. For scheduled task reminders it
 requests a banner, Notification Center entry, and sound (subject to
 iOS settings), without changing the app badge. The handler recognizes

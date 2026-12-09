@@ -431,6 +431,12 @@ still works while the phone is locked with a second reminder.
 Expo Go may show the SDK's general notification-support warning on
 startup; this app uses local notifications, not push registration.
 
+For completion and deletion (#118), schedule reminders a few minutes
+ahead on two disposable tasks in a writable list. Complete one and
+delete the other from its row menu. Neither should ring. Leave a third
+task untouched as a control; it should still ring. Reopen the completed
+task and check that its reminder was not restored.
+
 For Start and Due (#110), open a writable non-recurring task. Set both
 with the native pickers, choose Due after Start, and save. Try both
 all-day and timed values, then clear one field and verify the other is
