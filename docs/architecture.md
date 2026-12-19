@@ -482,9 +482,9 @@ This is not iOS background execution, periodic sync, or sync-token mode.
 
 ### Durable task edit queue (Phase 3.4, #77)
 
-The queue stores basic task edits by server/account in SQLite, independent
-of the read cache. Each entry contains the exact edited VTODO and the
-strong ETag of the original body. Only one edit per task can be pending.
+The queue stores task changes by server/account in SQLite, independent
+of the read cache. Edits contain the exact edited VTODO and the
+strong ETag of the original body. Only one change per task can be pending.
 Replay verifies the list is still writable, then sends the original
 `If-Match` in insertion order. Only a confirmed write or an exact
 read-back removes its entry.
@@ -519,7 +519,15 @@ tasks use the same revision-safe edit queue. The list shows queued
 completion until sync or a conflict without replacing the cached server
 body; a newer server revision takes precedence in the list. Pending
 reminders stay scheduled until completion is confirmed by Nextcloud.
-Offline delete, recurrence changes, and background replay are not included.
+Confirmed offline deletion queues the original VTODO and strong ETag
+for supported saved tasks in writable cached lists. The matching row is
+hidden without altering the server snapshot. Replay checks a complete
+server list for the original revision and linked subtasks before a
+conditional `DELETE`; an already absent item is acknowledged only after
+a successful list read. Conflicts preserve the deletion request for
+review and show the task if it is still known. Reminder cleanup follows
+server confirmation or a complete refresh, not queue insertion.
+Offline recurrence changes and background replay are not included.
 
 ### Device-local reminders (#106)
 

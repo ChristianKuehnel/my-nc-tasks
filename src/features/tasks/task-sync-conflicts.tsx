@@ -23,15 +23,18 @@ export function TaskSyncConflicts({
       </Text>
       {conflicts.map((edit) => {
         const entry = readPendingTaskResource(edit)?.occurrences[0];
+        const deletion = edit.kind === 'task-delete';
         return (
           <View key={edit.id} style={{ gap: 4, backgroundColor: colors.surface, padding: 8 }}>
             <Text style={{ color: colors.text }}>{entry?.summary || 'Untitled task'}</Text>
             <Text style={{ color: colors.error }}>
-              {edit.baseEtag === null
-                ? 'Conflict · Could not create this task without risking an overwrite. Your new task is still saved here.'
-                : 'Conflict · The server task changed or is no longer writable. Your edit is still saved here.'}
+              {deletion
+                ? 'Conflict · Could not delete this task safely. Check the current task and its subtasks.'
+                : edit.baseEtag === null
+                  ? 'Conflict · Could not create this task without risking an overwrite. Your new task is still saved here.'
+                  : 'Conflict · The server task changed or is no longer writable. Your edit is still saved here.'}
             </Text>
-            {entry && edit.baseEtag !== null && (
+            {entry && edit.baseEtag !== null && !deletion && (
               <Text style={{ color: colors.text }}>
                 Status: {entry.completed ? 'Completed' : 'Open'}
               </Text>
@@ -44,11 +47,11 @@ export function TaskSyncConflicts({
             )}
             <TaskButton
               disabled={busy}
-              label="Discard local edit"
+              label={deletion ? 'Discard deletion request' : 'Discard local edit'}
               onPress={() =>
                 Alert.alert(
-                  'Discard local edit?',
-                  'This removes the saved edit from this device without changing Nextcloud.',
+                  deletion ? 'Discard deletion request?' : 'Discard local edit?',
+                  'This removes the saved change from this device without changing Nextcloud.',
                   [
                     { text: 'Cancel', style: 'cancel' },
                     {

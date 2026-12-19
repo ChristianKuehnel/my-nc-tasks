@@ -25,7 +25,7 @@ direction and manual verification on a physical iPhone and a Nextcloud server.
   repeat rules. Today, Scheduled, All, and Important views group tasks across
   lists.
 - **Offline work:** Open previously loaded lists. In writable lists, create
-  tasks, edit supported fields, and complete or reopen cached tasks. Changes
+  tasks, edit supported fields, and complete, reopen, or delete supported cached tasks. Changes
   appear in the list and sync automatically when the app is active and
   reconnects. Conflicts preserve the local edit for review.
 - **Local reminders:** Pick a date and time for a one-time reminder. iOS delivers
@@ -93,8 +93,8 @@ record the checks performed against Nextcloud 35.0.3 and what remains unverified
 
 - Synchronization runs in the foreground. iOS background sync is planned.
   An offline cold start has not been verified in a standalone build.
-- Offline deletion and changes to repeat rules are not supported. An unresolved
-  sync conflict pauses the queue until it is addressed.
+- Offline changes to repeat rules are not supported. An unresolved sync
+  conflict pauses the queue until it is addressed.
 - Reminders are device-local and separate from due dates and CalDAV alarms.
   Changes on another device can affect a reminder only after a successful
   refresh on this iPhone.

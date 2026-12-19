@@ -1,6 +1,7 @@
 import { CalDAVError } from '@/services/caldav/http';
 import {
   prepareTaskCreation,
+  prepareTaskDeletion,
   prepareTaskEdit,
   type DavTask,
   type PreparedTaskEdit,
@@ -16,17 +17,20 @@ interface QueueDatabase {
   runAsync(sql: string, ...params: Bind[]): Promise<{ changes: number }>;
 }
 
-export interface QueuedTaskEdit extends Omit<PreparedTaskEdit, 'baseEtag'> {
-  baseEtag: string | null;
+export type QueuedTaskEdit = Omit<PreparedTaskEdit, 'baseEtag'> & {
   id: number;
   listUrl: string;
   conflicted: 0 | 1;
-}
+} & (
+    | { kind: typeof CREATE; baseEtag: null }
+    | { kind: typeof EDIT | typeof DELETE; baseEtag: string }
+  );
 
 const EDIT = 'basic-task-edit';
 const CREATE = 'task-create';
-const KINDS = `('${EDIT}', '${CREATE}')`;
-const COLUMNS = `p.id, p.list_url AS listUrl, p.task_url AS taskUrl, p.base_etag AS baseEtag,
+const DELETE = 'task-delete';
+const KINDS = `('${EDIT}', '${CREATE}', '${DELETE}')`;
+const COLUMNS = `p.id, p.kind, p.list_url AS listUrl, p.task_url AS taskUrl, p.base_etag AS baseEtag,
                  p.payload, p.conflicted`;
 const FROM = `
                 FROM pending_operations p JOIN accounts a ON a.id = p.account_id
@@ -38,7 +42,7 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
   async function insert(
     account: Account,
     calendar: CalDAVCalendar,
-    kind: string,
+    kind: QueuedTaskEdit['kind'],
     edit: Pick<QueuedTaskEdit, 'taskUrl' | 'baseEtag' | 'payload'>,
   ) {
     if (new URL(calendar.url).origin !== new URL(account.serverUrl).origin) {
@@ -108,20 +112,22 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
       });
     },
 
+    async enqueueDeletion(account: Account, calendar: CalDAVCalendar, task: DavTask) {
+      await insert(account, calendar, DELETE, prepareTaskDeletion(calendar, task));
+    },
+
     async first(account: Account): Promise<QueuedTaskEdit | null> {
       const row = await (
         await open()
-      ).getFirstAsync<QueuedTaskEdit & { kind: string }>(
-        `SELECT p.kind, ${COLUMNS} ${FROM} LIMIT 1`,
+      ).getFirstAsync<QueuedTaskEdit>(
+        `SELECT ${COLUMNS} ${FROM} LIMIT 1`,
         account.serverUrl,
         account.loginName,
       );
-      if (row && (!row.payload || (row.kind === EDIT ? !row.baseEtag : row.baseEtag !== null))) {
+      if (row && (!row.payload || (row.kind === CREATE ? row.baseEtag !== null : !row.baseEtag))) {
         throw new Error('A queued task edit is missing its revision or payload.');
       }
-      if (!row) return null;
-      const { kind: _kind, ...edit } = row;
-      return edit;
+      return row;
     },
 
     async list(account: Account): Promise<QueuedTaskEdit[]> {

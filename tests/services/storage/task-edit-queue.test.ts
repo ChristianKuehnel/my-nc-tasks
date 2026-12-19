@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { discoverCalendars } from '@/services/caldav/discovery';
 import type { CalDAVCalendar } from '@/services/caldav/types';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
+import { escapeXmlText } from '@/services/caldav/xml';
 import { migrateStorage } from '@/services/storage/schema';
 import { createTaskEditQueue } from '@/services/storage/task-edit-queue';
 import { createTaskEditReplayer } from '@/services/sync/replay-task-edits';
@@ -327,3 +328,77 @@ it('drains confirmed edits without touching another account’s queue', async ()
   expect(fetchImpl).toHaveBeenCalledTimes(1);
   expect(discover).toHaveBeenCalledTimes(1);
 });
+
+function deletionSnapshot(...entries: { url: string; etag: string; source: string }[]) {
+  const body = entries
+    .map(
+      ({ url, etag, source: body }) => `
+    <d:response><d:href>${url}</d:href><d:propstat><d:prop>
+    <d:getetag>${etag}</d:getetag>
+    <c:calendar-data>${escapeXmlText(body).replace(/\r/g, '&#13;')}</c:calendar-data>
+    </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`,
+    )
+    .join('');
+  return new Response(
+    `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${body}</d:multistatus>`,
+    { status: 207 },
+  );
+}
+
+it('persists queued deletion and replays it with the original conditional revision', async () => {
+  await queue.enqueueDeletion(account, calendar, task);
+  sqlite.close();
+  await open();
+  expect(await queue.first(account)).toMatchObject({
+    kind: 'task-delete',
+    baseEtag: task.etag,
+    taskUrl: task.url,
+    payload: source,
+  });
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(deletionSnapshot({ url: task.url, etag: task.etag, source }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toEqual({
+    status: 'complete',
+    applied: 1,
+  });
+  expect(fetchImpl).toHaveBeenNthCalledWith(
+    2,
+    task.url,
+    expect.objectContaining({
+      method: 'DELETE',
+      headers: expect.objectContaining({ 'If-Match': task.etag }),
+    }),
+  );
+  expect(await queue.first(account)).toBeNull();
+});
+
+it.each(['changed revision', 'new subtask', 'already absent'] as const)(
+  'does not send DELETE when the complete server snapshot shows %s',
+  async (state) => {
+    await queue.enqueueDeletion(account, calendar, task);
+    const entries = [
+      { url: task.url, etag: state === 'changed revision' ? '"newer"' : task.etag, source },
+    ];
+    if (state === 'new subtask') {
+      entries.push({
+        url: second.url,
+        etag: '"child"',
+        source: source.replace('UID:fixture', 'UID:child\r\nRELATED-TO:fixture'),
+      });
+    }
+    const absent = state === 'already absent';
+    const fetchImpl = jest.fn().mockResolvedValueOnce(deletionSnapshot(...(absent ? [] : entries)));
+    await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject(
+      absent ? { status: 'complete', applied: 1 } : { status: 'conflict', applied: 0 },
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      calendar.url,
+      expect.objectContaining({ method: 'REPORT' }),
+    );
+    if (absent) expect(await queue.first(account)).toBeNull();
+    else expect(await queue.first(account)).toMatchObject({ kind: 'task-delete', conflicted: 1 });
+  },
+);

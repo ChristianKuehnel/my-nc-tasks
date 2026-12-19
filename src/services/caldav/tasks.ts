@@ -331,7 +331,47 @@ export async function deleteTask(
   task: DavTask,
   deps: MutationDeps = {},
 ): Promise<void> {
-  const { current, tasks, etag } = await hierarchySnapshot(credentials, calendar, task, deps);
+  await deletePreparedTask(credentials, calendar, prepareTaskDeletion(calendar, task), deps);
+}
+
+export function prepareTaskDeletion(calendar: CalDAVCalendar, task: DavTask): PreparedTaskEdit {
+  requireAccess(calendar, true);
+  const url = taskUrl(calendar, task.url);
+  const baseEtag = strongEtag(task.etag);
+  const payload = task.resource.serialize();
+  assertSingleTask(payload);
+  return { taskUrl: url, baseEtag, payload };
+}
+
+export async function replayTaskDeletion(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  deletion: PreparedTaskEdit,
+  deps: TaskReadDeps = {},
+): Promise<void> {
+  await deletePreparedTask(credentials, calendar, deletion, deps, true);
+}
+
+async function deletePreparedTask(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  deletion: PreparedTaskEdit,
+  deps: TaskReadDeps,
+  replay = false,
+) {
+  requireAccess(calendar, true);
+  const url = taskUrl(calendar, deletion.taskUrl);
+  const etag = strongEtag(deletion.baseEtag);
+  assertSingleTask(deletion.payload);
+  const tasks = await listTasks(credentials, calendar, deps);
+  if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Sync was interrupted.');
+  const current = tasks.find((item) => item.url === url);
+  // Only an authoritative snapshot of a still-accessible list proves absence.
+  if (!current && replay) return;
+  if (!current || current.etag !== etag) {
+    throw new CalDAVError('conflict', 'The task has changed. Refresh and try again.');
+  }
+  assertSingleTask(current.resource.serialize());
   const [uid] = taskUids(current);
   if (
     tasks.some(
@@ -342,10 +382,14 @@ export async function deleteTask(
         ),
     )
   ) {
-    throw new CalDAVError('bad_request', 'Detach or move this task’s subtasks before deleting it.');
+    throw new CalDAVError(
+      replay ? 'conflict' : 'bad_request',
+      'Detach or move this task’s subtasks before deleting it.',
+    );
   }
   const { status } = await webdavRequest({
-    ...deps,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
     credentials,
     method: 'DELETE',
     url: current.url,

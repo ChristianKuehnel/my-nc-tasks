@@ -18,6 +18,7 @@ jest.mock('@/services/storage/task-edit-queue', () => ({
     list: jest.fn(),
     enqueue: jest.fn(),
     enqueueCreation: jest.fn(),
+    enqueueDeletion: jest.fn(),
     discardConflict: jest.fn(),
   },
 }));
@@ -111,6 +112,7 @@ it('opens the saved local preview without offering a second write against its or
   jest.mocked(taskEditQueue.list).mockResolvedValue([
     {
       id: 1,
+      kind: 'basic-task-edit',
       listUrl: calendar.url,
       taskUrl: item.url,
       baseEtag: item.etag,
@@ -138,6 +140,7 @@ it('opens the saved local preview without offering a second write against its or
 it('shows a queued edit in the row and retains the local payload if sync detects a conflict', async () => {
   const edit = {
     id: 1,
+    kind: 'basic-task-edit' as const,
     listUrl: calendar.url,
     taskUrl: item.url,
     baseEtag: item.etag,
@@ -169,6 +172,7 @@ it('refreshes the open task list after automatic replay, without a manual sync',
   };
   const edit = {
     id: 1,
+    kind: 'basic-task-edit' as const,
     listUrl: calendar.url,
     taskUrl: item.url,
     baseEtag: item.etag,
@@ -266,6 +270,7 @@ it('reconciles from the complete server list and uses the prior snapshot for mis
 it('does not show two warnings when both syncing and refreshing fail offline', async () => {
   const edit = {
     id: 1,
+    kind: 'basic-task-edit' as const,
     listUrl: calendar.url,
     taskUrl: item.url,
     baseEtag: item.etag,
@@ -342,6 +347,7 @@ it('adds a task offline and shows it once as a normal row without a network writ
     .mockResolvedValueOnce([
       {
         id: 1,
+        kind: 'task-create',
         listUrl: calendar.url,
         taskUrl: `${calendar.url}mock-uid.ics`,
         baseEtag: null,
@@ -654,6 +660,7 @@ it.each([false, true])(
       .mockResolvedValueOnce([
         {
           id: 1,
+          kind: 'basic-task-edit',
           listUrl: calendar.url,
           taskUrl: item.url,
           baseEtag: item.etag,
@@ -714,6 +721,50 @@ it('keeps the reminder when Nextcloud rejects completion', async () => {
   await fireEvent.press(await screen.findByRole('checkbox', { name: 'Complete Buy milk' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Task changed on the server.');
   expect(removeTaskReminder).not.toHaveBeenCalled();
+});
+
+it('queues an offline deletion only after confirmation and restores the row on conflict', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const cached = { ...item, etag: null, syncRevision: item.etag };
+  const deletion = {
+    id: 1,
+    kind: 'task-delete' as const,
+    listUrl: calendar.url,
+    taskUrl: item.url,
+    baseEtag: item.etag,
+    conflicted: 0 as const,
+    payload: item.resource.serialize(),
+  };
+  jest.mocked(readCache.readTasks).mockResolvedValue([cached]);
+  jest.mocked(service.listTasks).mockRejectedValue(new service.CalDAVError('network', 'Offline'));
+  jest
+    .mocked(taskEditQueue.list)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([deletion])
+    .mockResolvedValueOnce([{ ...deletion, conflicted: 1 }]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await screen.findByText(/Couldn’t reach Nextcloud/);
+  await fireEvent.press(screen.getByRole('button', { name: 'Actions for Buy milk' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Delete Buy milk' }));
+  expect(taskEditQueue.enqueueDeletion).not.toHaveBeenCalled();
+  const confirm = alert.mock.calls[0][2]?.find(({ text }) => text === 'Delete');
+  await act(async () => confirm?.onPress?.());
+  expect(taskEditQueue.enqueueDeletion).toHaveBeenCalledWith(session, calendar, {
+    ...cached,
+    etag: item.etag,
+  });
+  expect(service.deleteTask).not.toHaveBeenCalled();
+  expect(removeTaskReminder).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Open Buy milk' })).toBeNull();
+  expect(screen.getByText('No tasks yet.')).toBeOnTheScreen();
+
+  const [, notify] = jest.mocked(subscribeAutomaticTaskSync).mock.calls[0];
+  await act(async () =>
+    notify({ status: 'conflict', applied: 0, pendingId: deletion.id, error: new Error() }),
+  );
+  expect(await screen.findByRole('button', { name: 'Discard deletion request' })).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Open Buy milk' })).toBeOnTheScreen();
 });
 
 it('refreshes after confirmed deletion even if iOS cannot cancel the reminder', async () => {
