@@ -20,6 +20,7 @@ jest.mock('@/services/storage/task-edit-queue', () => ({
     enqueueCreation: jest.fn(),
     enqueueDeletion: jest.fn(),
     discardConflict: jest.fn(),
+    resolveEditConflict: jest.fn(),
   },
 }));
 jest.mock('@/services/sync/replay-task-edits', () => ({ replayTaskEdits: jest.fn() }));
@@ -40,6 +41,8 @@ jest.mock('expo-crypto', () => ({ randomUUID: () => 'mock-uid' }));
 jest.mock('@/services/caldav', () => ({
   ...jest.requireActual('@/services/caldav'),
   listTasks: jest.fn(),
+  discoverCalendars: jest.fn(),
+  readTask: jest.fn(),
   createTask: jest.fn(),
   updateTask: jest.fn(),
   deleteTask: jest.fn(),
@@ -162,6 +165,47 @@ it('shows a queued edit in the row and retains the local payload if sync detects
   expect(screen.getByRole('button', { name: 'Open Buy milk' })).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Discard local edit' })).toBeOnTheScreen();
+});
+
+it('compares a conflict with Nextcloud and reapplies only explicitly selected local fields', async () => {
+  const edit = {
+    id: 1,
+    kind: 'basic-task-edit' as const,
+    listUrl: calendar.url,
+    taskUrl: item.url,
+    baseEtag: item.etag,
+    conflicted: 1 as const,
+    payload: editBasicTask(item.resource.serialize(), {
+      summary: 'Buy oat milk',
+      notes: 'Two cartons',
+    }),
+  };
+  const server = {
+    ...item,
+    etag: '"2"',
+    resource: parseVTodoResource(editBasicTask(item.resource.serialize(), { notes: 'One carton' })),
+  };
+  jest.mocked(taskEditQueue.list).mockResolvedValueOnce([edit]).mockResolvedValueOnce([]);
+  jest.mocked(service.discoverCalendars).mockResolvedValue({
+    calendars: [calendar],
+    principalUrl: `${session.serverUrl}/principal/`,
+    homeSetUrl: `${session.serverUrl}/home/`,
+    davRootUrl: `${session.serverUrl}/dav/`,
+    capabilities: { sharing: false },
+  });
+  jest.mocked(service.readTask).mockResolvedValue(server);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Compare with Nextcloud' }));
+  expect(service.readTask).toHaveBeenCalledWith(session, calendar, item.url, undefined);
+  expect(await screen.findByText('Nextcloud: One carton')).toBeOnTheScreen();
+  const apply = screen.getByRole('button', { name: 'Apply selected fields' });
+  expect(apply).toBeDisabled();
+  await fireEvent.press(screen.getByRole('checkbox', { name: 'Use local Title: Buy oat milk' }));
+  await fireEvent.press(apply);
+  expect(taskEditQueue.resolveEditConflict).toHaveBeenCalledWith(session, edit, calendar, server, {
+    summary: 'Buy oat milk',
+  });
+  expect(service.updateTask).not.toHaveBeenCalled();
 });
 
 it('refreshes the open task list after automatic replay, without a manual sync', async () => {

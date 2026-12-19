@@ -14,15 +14,19 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
+import { assertSingleTask } from '@/services/caldav/vtodo';
 import {
   createTask,
   createSubtask,
   deleteTask,
+  discoverCalendars,
   listTasks,
+  readTask,
   readTaskRecurrence,
   setTaskParent,
   updateTask,
   updateTaskRecurrence,
+  type BasicTaskChange,
   type CalDAVCalendar,
   type DavTask,
   type FetchLike,
@@ -572,6 +576,39 @@ export function TasksScreen({
     }
   }
 
+  async function loadCurrentConflict(edit: QueuedTaskEdit) {
+    const { calendars } = await discoverCalendars(session, options);
+    const destination = calendars.find(
+      ({ url, isTaskList, canRead, canWrite }) =>
+        url === edit.listUrl && isTaskList && canRead && canWrite,
+    );
+    if (!destination) throw new Error('List is no longer writable');
+    const task = await readTask(session, destination, edit.taskUrl, options);
+    if (!comparisonRevision(task)) {
+      throw new Error('Task does not have a supported writable revision');
+    }
+    assertSingleTask(task.resource.serialize());
+    return { calendar: destination, task };
+  }
+
+  async function resolveEdit(
+    edit: QueuedTaskEdit,
+    server: { calendar: CalDAVCalendar; task: DavTask },
+    change: BasicTaskChange,
+  ) {
+    if (pending.current || busy) throw new Error('Another task operation is in progress');
+    pending.current = true;
+    setBusy(true);
+    try {
+      await taskEditQueue.resolveEditConflict(session, edit, server.calendar, server.task, change);
+      await showQueuedChange();
+    } finally {
+      pending.current = false;
+      setBusy(false);
+      applyAutoUpdate();
+    }
+  }
+
   const canAddLocally =
     tasks !== null &&
     (calendar.canWrite || calendar.cachedCanWrite === true) &&
@@ -834,6 +871,8 @@ export function TasksScreen({
               edits={edits}
               busy={busy || !calendar.canRead}
               onDiscard={(id) => void discardEdit(id)}
+              loadCurrent={loadCurrentConflict}
+              onResolve={resolveEdit}
             />
           )}
           {!selected && syncFailed && !!edits?.length && !edits[0].conflicted && (

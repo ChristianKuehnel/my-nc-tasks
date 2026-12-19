@@ -7,7 +7,7 @@ import {
   type PreparedTaskEdit,
 } from '@/services/caldav/tasks';
 import type { CalDAVCalendar, CalDAVCredentials } from '@/services/caldav/types';
-import type { BasicTaskChange } from '@/services/caldav/vtodo';
+import { parseVTodoResource, type BasicTaskChange } from '@/services/caldav/vtodo';
 
 type Account = Pick<CalDAVCredentials, 'serverUrl' | 'loginName'>;
 type Bind = string | number | null;
@@ -150,6 +150,50 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
         account.loginName,
       );
       if (result.changes !== 1) throw new Error('Could not record the queued task conflict.');
+    },
+
+    async resolveEditConflict(
+      account: Account,
+      original: QueuedTaskEdit,
+      calendar: CalDAVCalendar,
+      current: DavTask,
+      change: BasicTaskChange,
+    ): Promise<void> {
+      if (
+        original.kind !== EDIT ||
+        original.conflicted !== 1 ||
+        original.listUrl !== calendar.url ||
+        original.taskUrl !== current.url ||
+        parseVTodoResource(original.payload).occurrences[0].uid !==
+          current.resource.occurrences[0].uid
+      ) {
+        throw new CalDAVError('conflict', 'This task no longer matches the saved change.');
+      }
+      const { payload, baseEtag } = prepareTaskEdit(calendar, current, change);
+      const result = await (
+        await open()
+      ).runAsync(
+        `UPDATE pending_operations SET payload = ?, base_etag = ?, conflicted = 0
+         WHERE id = ? AND kind = ? AND conflicted = 1
+           AND list_url = ? AND task_url = ? AND base_etag = ? AND payload = ?
+           AND account_id IN (
+             SELECT id FROM accounts WHERE server_url = ? AND login_name = ?
+           )`,
+        payload,
+        baseEtag,
+        original.id,
+        EDIT,
+        original.listUrl,
+        original.taskUrl,
+        original.baseEtag,
+        original.payload,
+        account.serverUrl,
+        account.loginName,
+      );
+      if (result.changes !== 1) {
+        throw new CalDAVError('conflict', 'The saved change was already updated.');
+      }
+      listeners.forEach((listener) => listener(account));
     },
 
     async discardConflict(account: Account, id: number): Promise<void> {

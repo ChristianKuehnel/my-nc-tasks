@@ -1,17 +1,31 @@
+import { useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
+import type { BasicTaskChange, CalDAVCalendar, DavTask, TaskOccurrence } from '@/services/caldav';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
 import type { QueuedTaskEdit } from '@/services/storage/task-edit-queue';
 import { TaskButton } from './task-controls';
+import { TaskConflictComparison } from './task-conflict-comparison';
+import { taskEntry } from './smart-views';
+
+type ServerVersion = { calendar: CalDAVCalendar; task: DavTask };
 
 export function TaskSyncConflicts({
   edits,
   busy,
   onDiscard,
+  loadCurrent,
+  onResolve,
 }: {
   edits: QueuedTaskEdit[];
   busy: boolean;
   onDiscard: (id: number) => void;
+  loadCurrent: (edit: QueuedTaskEdit) => Promise<ServerVersion>;
+  onResolve: (
+    edit: QueuedTaskEdit,
+    server: ServerVersion,
+    change: BasicTaskChange,
+  ) => Promise<void>;
 }) {
   const colors = useAuthColors();
   const conflicts = edits.filter(({ conflicted }) => conflicted === 1);
@@ -45,6 +59,15 @@ export function TaskSyncConflicts({
             {entry?.priority != null && (
               <Text style={{ color: colors.text }}>Priority: {entry.priority}</Text>
             )}
+            {entry && edit.kind === 'basic-task-edit' && (
+              <EditConflictReview
+                key={`${edit.baseEtag}:${edit.id}`}
+                local={entry}
+                busy={busy}
+                load={() => loadCurrent(edit)}
+                apply={(server, change) => onResolve(edit, server, change)}
+              />
+            )}
             <TaskButton
               disabled={busy}
               label={deletion ? 'Discard deletion request' : 'Discard local edit'}
@@ -66,6 +89,77 @@ export function TaskSyncConflicts({
           </View>
         );
       })}
+    </View>
+  );
+}
+
+function EditConflictReview({
+  local,
+  busy,
+  load,
+  apply,
+}: {
+  local: TaskOccurrence;
+  busy: boolean;
+  load: () => Promise<ServerVersion>;
+  apply: (server: ServerVersion, change: BasicTaskChange) => Promise<void>;
+}) {
+  const colors = useAuthColors();
+  const [server, setServer] = useState<ServerVersion | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function compare() {
+    setError(null);
+    if (server) {
+      setServer(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      const current = await load();
+      if (taskEntry(current.task).uid !== local.uid) throw new Error('Task identity changed');
+      setServer(current);
+    } catch {
+      setError('Could not compare with Nextcloud. The original task must still be writable.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <View style={{ gap: 8 }}>
+      <TaskButton
+        label={
+          server
+            ? 'Hide comparison'
+            : loading
+              ? 'Loading Nextcloud version…'
+              : 'Compare with Nextcloud'
+        }
+        disabled={busy || loading}
+        onPress={() => void compare()}
+      />
+      {error && (
+        <Text accessibilityRole="alert" style={{ color: colors.error }}>
+          {error}
+        </Text>
+      )}
+      {server && (
+        <TaskConflictComparison
+          local={local}
+          server={taskEntry(server.task)}
+          busy={busy}
+          onApply={(change) => {
+            setError(null);
+            void apply(server, change)
+              .then(() => setServer(null))
+              .catch(() => {
+                setError('Could not apply the selected fields. The local change is still saved.');
+              });
+          }}
+        />
+      )}
     </View>
   );
 }
