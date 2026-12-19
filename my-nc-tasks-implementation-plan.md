@@ -1,14 +1,55 @@
 # my-nc-tasks — Implementation Plan and Agent Instructions
 
-**Status:** Initial implementation specification  
-**Project:** `my-nc-tasks`  
-**License:** Apache License 2.0  
-**Target:** iOS (physical iPhone)  
-**Primary development environment:** Linux, no local macOS/Xcode required  
-**Repository:** Public GitHub repository named `my-nc-tasks`  
-**Language for code, documentation, issues, commits, and pull requests:** English
+- **Status:** Phase 3 in progress; the app runs on a physical iPhone through Expo Go
+- **Status reviewed:** 2026-12-19
+- **Project:** `my-nc-tasks`
+- **License:** Apache License 2.0
+- **Target:** iOS (physical iPhone)
+- **Primary development environment:** Linux, no local macOS/Xcode required
+- **Repository:** Public GitHub repository named `my-nc-tasks`
+- **Language for code, documentation, issues, commits, and pull requests:** English
 
-> **Instructions for OpenCode / Qwen:** Treat this document as the project implementation contract. Build the repository and execute work incrementally using feature branches and GitHub pull requests. **Never implement multiple independent features as one large branch or pull request. Never push to `main` or merge without the specified checks and user authorization.** Begin with the infrastructure and deployment proof-of-concept; do not begin the Nextcloud feature work until Phase 0 has been verified.
+> **Instructions for coding agents:** Treat this document as the project implementation contract. Continue from the current status below, using focused feature branches and GitHub pull requests. **Never implement multiple independent features as one large branch or pull request. Never push to `main` or merge without the specified checks and user authorization.**
+
+## Current status: delivered, verified, and remaining
+
+The table distinguishes code on `main` from manual verification. A reported
+iPhone or server result applies only to the workflow that was tested.
+
+| Phase | Delivered on `main` | Remaining work or verification |
+| --- | --- | --- |
+| **0 — Bootstrap** | Public repository, PR workflow, pinned Linux tooling, CI, and Expo Go. Hello World and Fast Refresh verified on a physical iPhone on 2026-11-20. EAS build profiles and a smoke workflow are configured. | The native build/install step was waived for the bootstrap gate. A signed build and device install are still required for native distribution. |
+| **1 — Nextcloud basics** | Login Flow v2, MFA and session restore, CalDAV discovery, owned/shared lists, permission-aware mutations, user sharing, and Trash/Restore where supported. Core workflows verified on iPhone and with Nextcloud 35.0.3. | Broader server-version and sharing coverage; see the [compatibility matrix](docs/development.md#phase-1-compatibility-and-verification) for the exact results and limits. |
+| **2 — Tasks and UI** | Task CRUD, metadata and iOS date/time controls, safe repeat-rule editing, same-list subtasks, smart views, and sorting. A single-task same-server move exists in the service layer. | Cross-list move UI, subtree moves, and drag-and-drop. Further icon/layout polish is tracked in [#133](https://github.com/ChristianKuehnel/my-nc-tasks/issues/133). |
+| **3 — Offline and reminders** | SQLite snapshots; cached reads and queued creates, basic edits, completion and reopening; automatic foreground replay with conditional writes and conflict preservation. Regular lists show local changes without routine sync status. One-time iOS reminders work offline, including foreground banners. | Offline deletion, richer conflict resolution, sync-token refresh and invalid-token recovery, and further resilience tests. Device verification of several merged changes is still pending (below). |
+| **4 — Native iOS and release** | EAS configuration and release instructions exist. CI validates the Expo project and exports an iOS JS bundle. | Signed native build and device install, background-sync implementation and validation, TestFlight, release audit, and App Store submission ([#134](https://github.com/ChristianKuehnel/my-nc-tasks/issues/134)). |
+
+### Phase 3 verification and next work
+
+- **Confirmed on iPhone (Expo Go):** cached reads while the app stays open,
+  notification delivery online and offline, task titles and foreground banners,
+  cancellation after in-app completion/deletion, and
+  [automatic replay on reconnect](https://github.com/ChristianKuehnel/my-nc-tasks/issues/132#issuecomment-7868093533).
+- **Merged; iPhone checks still pending:** reminder cleanup on
+  [sign-out](https://github.com/ChristianKuehnel/my-nc-tasks/issues/120) or
+  [list removal](https://github.com/ChristianKuehnel/my-nc-tasks/issues/122),
+  [reminder reconciliation after remote task changes](https://github.com/ChristianKuehnel/my-nc-tasks/issues/124),
+  and [local task previews without sync badges](https://github.com/ChristianKuehnel/my-nc-tasks/issues/137).
+  The [development guide](docs/development.md#queued-edits-phase-34-77)
+  contains the device test procedures.
+- **Next implementation work:** finish the resilience checks, including
+  reconnect conflicts and interrupted replay; deliver offline deletion and
+  improved conflict handling in separate PRs; add incremental CalDAV refresh
+  where sync tokens are supported. Continue UI polish separately.
+- **Native gate:** a signed iPhone build is needed for an offline cold-start
+  test and iOS background execution. Obtain explicit approval and the required
+  Expo/Apple access before signing or using paid resources. No TestFlight or
+  App Store release has been verified.
+
+Siri control is a separate feasibility issue
+([#99](https://github.com/ChristianKuehnel/my-nc-tasks/issues/99)); an Android
+release is outside the iOS MVP
+([#135](https://github.com/ChristianKuehnel/my-nc-tasks/issues/135)).
 
 ## 1. Product goal
 
@@ -193,6 +234,11 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
 
 ### Phase 0 hard gate
 
+**Recorded outcome:** Satisfied on 2026-11-20. Expo Go and Fast Refresh were
+confirmed on a physical iPhone. The user waived the native EAS build/install
+step on 2026-11-19 for this gate; this was not a signed build verification or
+release authorization.
+
 **Do not start Phase 1 until:**
 
 1. GitHub repository and PR workflow exist.
@@ -241,7 +287,7 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
 
 ## 7. Phase 3 — Offline persistence, conflict-safe sync, local notifications
 
-- **PR 3.1 — SQLite schema/migrations:** persistent lists/tasks, IDs, revisions/ETags, sharing state, sync cursor, pending operations.
+- **PR 3.1 — SQLite schema/migrations:** persistent list/task snapshots, account isolation, revisions/ETags, and pending operations. Using persisted sync cursors belongs to the incremental refresh work in 3.3.
 - **PR 3.2 — Offline-first repository/UI:** read and edit cached lists and tasks without internet; local changes immediately visible.
 - **PR 3.3 — Synchronization engine:** full/incremental CalDAV sync, sync tokens where supported, ETags, remote deletion, invalid-token recovery, deduplication and retry/backoff, prevent concurrent sync runs.
   - **First slice (#67):** batch full task downloads and reuse saved bodies with matching strong ETags; replace snapshots only after complete refreshes.
@@ -352,7 +398,10 @@ Create `AGENTS.md` in **PR 0.1**, and treat it as persistent instructions for fu
 
 ## 12. Acceptance and progress tracking
 
-Keep `docs/roadmap.md` and `docs/phase-verification.md` current. For every PR and phase, use accurate statuses:
+Keep this plan's status summary current. Record manual device/server results
+in the linked issue and relevant sections of `docs/development.md`, and keep
+`docs/roadmap.md` aligned when maintaining the roadmap. For every PR and phase,
+use accurate statuses:
 
 - `planned`
 - `in progress`
@@ -367,13 +416,13 @@ Keep `docs/roadmap.md` and `docs/phase-verification.md` current. For every PR an
 ## 13. Execution order for the coding agent
 
 1. Inspect the current directory and Git/GitHub authentication state; do not overwrite existing files.
-2. Report the intended repository owner/account if known and permissions needed; use available authorized GitHub tooling to create `my-nc-tasks`.
-3. Create minimal baseline `main`, establish branch protections and CI conventions.
-4. Complete Phase 0 as small, sequential PRs, observing CI and human verification gates.
-5. **Stop before Phase 1 if physical iPhone Hello World has not been confirmed.** Clearly ask for the confirmation or report the exact blocker.
-6. If the user requires independently installable iOS build proof before implementation, stop until EAS signed-build smoke test succeeds; otherwise obtain an explicit waiver and record it.
-7. Implement Phase 1 → Phase 4 as separate issues/branches/PRs; integrate only approved and verified PRs in dependency order.
-8. Keep the full project functional at the end of every merged PR.
-9. Provide accurate implementation reports; do not promise background work or assume future authorization.
-
-**Start with Phase 0, PR 0.1. Do not implement Nextcloud features until the infrastructure and iPhone deployment gates pass.**
+2. Verify that `main` is current and green. Read the status summary, the assigned
+   issue, and its dependencies before choosing the next work item.
+3. Use a separate issue, branch, and PR for each deliverable. Follow the
+   verification and approval requirements in Section 3 and merge in dependency
+   order.
+4. Keep Expo Go usable while finishing Phase 3. Record what was actually tested
+   and what still needs a device or server.
+5. Before native build or release work that needs credentials, signing, paid
+   resources, or submission, obtain the applicable explicit approval. The
+   recorded Phase 0 waiver does not satisfy those later gates.
