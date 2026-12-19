@@ -399,18 +399,19 @@ without closing Expo Go. Reopen the list, edit the cached task title, and
 tap **Save offline**. Check **Pending edits** for the local title.
 The list should show a non-blocking warning that Nextcloud could not
 be reached, not a raw network error. Pending edits should remain visible.
-Reconnect and use **Sync pending edits**. To verify a conflict, repeat
-but first change the same task in Nextcloud web before syncing. Confirm
+Reconnect with the app open and wait for pending edits to sync automatically.
+To verify a conflict, repeat but first change the same task in Nextcloud web
+while the iPhone is still offline. Confirm
 that the local edit remains visible and the server version is unchanged.
 For offline creation, enter a title in the saved writable list and tap
 **Add task**. Confirm that it immediately appears under **Pending
-changes**, then reconnect and tap **Sync pending changes**. Verify that
+changes**, then reconnect without tapping the sync button. Verify that
 the new task appears once in the list and in Nextcloud.
 
 For offline completion (#130), open a writable list online, then enable
 airplane mode and reopen or refresh the list. Check off an open task and
 reopen a completed one. Verify their changed status and **Pending sync**
-label in the list. Reconnect, tap **Sync pending edits**, and verify both
+label in the list. Reconnect and verify that the list refreshes and both
 statuses in Nextcloud. If the task has a local reminder, the pending
 offline completion should leave it scheduled until confirmed by Nextcloud.
 

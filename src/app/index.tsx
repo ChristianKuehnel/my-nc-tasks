@@ -5,6 +5,7 @@ import { LoginScreen } from '@/features/auth/login-screen';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import { useAuth } from '@/features/auth/use-auth';
 import { useStartupTaskRefresh } from '@/features/tasks/use-startup-task-refresh';
+import { useAutomaticTaskSync } from '@/features/tasks/use-automatic-task-sync';
 
 /**
  * App root (Phase 1.1): an auth gate.
@@ -17,7 +18,9 @@ import { useStartupTaskRefresh } from '@/features/tasks/use-startup-task-refresh
 export default function RootScreen() {
   const auth = useAuth();
   const colors = useAuthColors();
-  useStartupTaskRefresh(auth.status === 'authenticated' ? auth.session : null);
+  const session = auth.status === 'authenticated' ? auth.session : null;
+  useStartupTaskRefresh(session);
+  useAutomaticTaskSync(session);
 
   if (auth.status === 'restoring' || auth.status === 'signing-out') {
     return (

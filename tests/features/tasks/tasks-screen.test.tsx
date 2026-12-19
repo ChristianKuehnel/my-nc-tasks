@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Alert, Platform } from 'react-native';
 import { TasksScreen } from '@/features/tasks/tasks-screen';
+import { subscribeAutomaticTaskSync } from '@/features/tasks/use-automatic-task-sync';
 import * as service from '@/services/caldav';
 import { editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
 import {
@@ -21,6 +22,9 @@ jest.mock('@/services/storage/task-edit-queue', () => ({
   },
 }));
 jest.mock('@/services/sync/replay-task-edits', () => ({ replayTaskEdits: jest.fn() }));
+jest.mock('@/features/tasks/use-automatic-task-sync', () => ({
+  subscribeAutomaticTaskSync: jest.fn(),
+}));
 jest.mock('@/services/notifications/task-reminders', () => ({
   readTaskReminder: jest.fn(),
   reconcileTaskReminders: jest.fn(),
@@ -125,6 +129,31 @@ it('shows pending edits and retains the local payload when sync detects a confli
   expect(screen.getByText('Buy oat milk')).toBeOnTheScreen();
   expect(screen.getByRole('button', { name: 'Sync pending edits' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Discard local edit' })).toBeOnTheScreen();
+});
+
+it('refreshes the open task list after automatic replay, without a manual sync', async () => {
+  const updated = {
+    ...item,
+    etag: '"2"',
+    resource: parseVTodoResource(item.resource.serialize().replace('Buy milk', 'Buy oat milk')),
+  };
+  const edit = {
+    id: 1,
+    listUrl: calendar.url,
+    taskUrl: item.url,
+    baseEtag: item.etag,
+    conflicted: 0 as const,
+    payload: updated.resource.serialize(),
+  };
+  jest.mocked(taskEditQueue.list).mockResolvedValueOnce([edit]).mockResolvedValue([]);
+  jest.mocked(service.listTasks).mockResolvedValueOnce([item]).mockResolvedValue([updated]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(await screen.findByRole('button', { name: 'Sync pending edits' })).toBeOnTheScreen();
+  const [, notify] = jest.mocked(subscribeAutomaticTaskSync).mock.calls[0];
+  await act(async () => notify({ status: 'complete', applied: 1 }));
+  expect(await screen.findByRole('button', { name: 'Open Buy oat milk' })).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Sync pending edits' })).toBeNull();
+  expect(replayTaskEdits).not.toHaveBeenCalled();
 });
 
 it('shows saved tasks while refreshing and uses a warning if Nextcloud is unreachable', async () => {

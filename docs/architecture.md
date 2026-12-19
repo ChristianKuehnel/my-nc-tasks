@@ -496,7 +496,12 @@ Basic editor fields can be saved to the queue when a cached task has a
 strong original revision and the last known list permission allowed
 editing. A network/timeout failure during an online edit can also queue
 the edit. The task list shows an account-wide Pending edits section,
-separate from server rows, with an explicit sync action. Conflicts are
+separate from server rows, with a manual retry action. While the app is
+active, it syncs automatically on connection, on return to the foreground,
+and after new changes enter the queue. Automatic and manual callers share
+one in-flight replay per account. Transient connection and server failures
+retry with bounded backoff; the open list refreshes after applied changes.
+Conflicts are
 durable, block FIFO replay, and preserve the local values for review.
 Discarding a conflict requires confirmation and never changes Nextcloud.
 Offline creation in a previously loaded writable list adds the exact
@@ -509,7 +514,7 @@ tasks use the same revision-safe edit queue. The list shows queued
 completion until sync or a conflict without replacing the cached server
 body; a newer server revision takes precedence in the list. Pending
 reminders stay scheduled until completion is confirmed by Nextcloud.
-Offline delete, recurrence changes, and automatic sync are not included.
+Offline delete, recurrence changes, and background replay are not included.
 
 ### Device-local reminders (#106)
 

@@ -248,9 +248,10 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
   - **Startup refresh (#60):** warm readable task lists while the overview remains usable. Foreground only, with task navigation taking priority. Sync tokens remain separate.
 - **PR 3.4 — Mutation queue and conflict resolution:** queued offline changes, conditional writes, no silent overwrites, deterministic conflict tests and recovery.
   - **First slice (#77):** persist and replay basic task edits using their original strong ETags.
-  - **Editor and queue UI (#79):** save basic edits offline, sync explicitly, and review or discard conflicting local edits. Automatic sync, merge resolution, and offline delete remain separate.
+  - **Editor and queue UI (#79):** save basic edits offline, sync explicitly, and review or discard conflicting local edits. Merge resolution and offline delete remain separate.
   - **Offline creation (#88):** add tasks to previously loaded writable lists, with a stable UID and a create-only precondition on replay.
   - **Offline completion and reopening (#130):** queue status changes for supported saved tasks with their original strong revision and reflect them in the list until sync or conflict.
+  - **Automatic foreground replay (#132):** sync pending edits on reconnect, startup, and return to the foreground without requiring the retry button.
 - **PR 3.5 — Local notification scheduling:** Expo Notifications, permissions, add/update/cancel/reschedule reminders, airplane mode, restart reconciliation. Distinguish due dates from actual reminder/`VALARM` semantics; document timezone and iOS limits.
   - **Foreground delivery (#114):** register the iOS presentation handler on startup without opening a task or changing the background schedule.
   - **Completion and deletion (#118):** cancel the device-local schedule after a successful in-app task completion or deletion.
