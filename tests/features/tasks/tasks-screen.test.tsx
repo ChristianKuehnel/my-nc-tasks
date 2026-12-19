@@ -532,7 +532,7 @@ it('adds a subtask directly from the parent editor and refreshes the list on ret
 });
 
 it.each([false, true])(
-  'moves only after confirmation and blocks a pending reminder (%s)',
+  'moves only after confirmation and lets the user retry after removing a reminder (%s)',
   async (hasReminder) => {
     jest.replaceProperty(Platform, 'OS', 'ios');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -595,17 +595,20 @@ it.each([false, true])(
       expect(service.moveTask).not.toHaveBeenCalled();
       expect(onEditorRefresh).not.toHaveBeenCalled();
       expect(onBack).not.toHaveBeenCalled();
-    } else {
-      expect(service.moveTask).toHaveBeenCalledWith(
-        session,
-        calendar,
-        destination,
-        item,
-        undefined,
-      );
-      expect(onEditorRefresh).toHaveBeenCalledTimes(1);
-      expect(onBack).toHaveBeenCalledTimes(1);
+      expect(screen.getByLabelText('Title')).toBeOnTheScreen();
+      await fireEvent.press(screen.getByRole('button', { name: 'Remind me' }));
+      await fireEvent.press(await screen.findByRole('button', { name: 'Remove reminder' }));
+      expect(removeTaskReminder).toHaveBeenCalledWith(reminderKey);
+
+      jest.mocked(readTaskReminder).mockResolvedValue(null);
+      await fireEvent.press(screen.getByRole('button', { name: 'Destination' }));
+      const retry = alert.mock.calls[1][2]?.find(({ text }) => text === 'Move');
+      await act(async () => retry?.onPress?.());
     }
+    expect(service.moveTask).toHaveBeenCalledTimes(1);
+    expect(service.moveTask).toHaveBeenCalledWith(session, calendar, destination, item, undefined);
+    expect(onEditorRefresh).toHaveBeenCalledTimes(1);
+    expect(onBack).toHaveBeenCalledTimes(1);
   },
 );
 
