@@ -129,9 +129,12 @@ Tap an active list name to open its tasks (Phase 2.6).
 ### Phase 2.6: task screen on iPhone
 
 In Expo Go on a dedicated test account, open a disposable task list.
-Use the circular-arrow icon beside the list title to refresh its tasks.
+The header groups the back chevron, list title, and refresh icon.
 
-1. Quickly add a task, open it, edit the title, notes, priority, and due
+1. Type a task title in the **New task** field and tap the plus icon or
+   **Done** on the keyboard. In a saved writable list, repeat in airplane
+   mode and verify the task appears once after reconnecting. Open a task and
+   edit the title, notes, priority, and due
    date. Tap the checkmark beside the editor title to save, then confirm
    the values match Nextcloud Tasks after refreshing. In a read-only task
    the editor header only offers the back chevron.
