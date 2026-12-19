@@ -188,6 +188,8 @@ links in an owned writable list while online. In its editor tap
 The source should refresh without the task; the destination should
 contain it once with its original fields. Try the same with a pending
 iPhone reminder and verify the move is blocked and the reminder remains.
+The editor should stay writable. Remove the reminder and confirm the move
+again without leaving the editor (#161).
 
 ### Phase 2.7: smart views on iPhone
 

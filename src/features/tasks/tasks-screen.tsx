@@ -375,7 +375,9 @@ export function TasksScreen({
     let refreshing = false;
     try {
       if (write) {
-        const queued = (await write()) === 'queued-locally';
+        const result = await write();
+        if (result === 'write-skipped') return;
+        const queued = result === 'queued-locally';
         saved = !local && !queued;
         afterWrite?.();
         if (queued) return;
@@ -454,7 +456,8 @@ export function TasksScreen({
       const currentEdits = await taskEditQueue.list(session);
       if (currentEdits.some(({ taskUrl }) => taskUrl === task.url)) {
         setEdits(currentEdits);
-        throw new Error('Sync this task’s saved change before moving it.');
+        setNotice({ kind: 'error', text: 'Sync this task’s saved change before moving it.' });
+        return 'write-skipped';
       }
       if (
         Platform.OS === 'ios' &&
@@ -464,7 +467,8 @@ export function TasksScreen({
           taskUrl: task.url,
         }))
       ) {
-        throw new Error('Remove this iPhone’s reminder before moving the task.');
+        setNotice({ kind: 'error', text: 'Remove this iPhone’s reminder before moving the task.' });
+        return 'write-skipped';
       }
       await moveTask(session, calendar, destination, task, options);
     });
