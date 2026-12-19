@@ -495,14 +495,16 @@ can surface as a conflict on a later replay.
 Basic editor fields can be saved to the queue when a cached task has a
 strong original revision and the last known list permission allowed
 editing. A network/timeout failure during an online edit can also queue
-the edit. The task list shows an account-wide Pending edits section,
-separate from server rows, with a manual retry action. While the app is
-active, it syncs automatically on connection, on return to the foreground,
+the edit. In a regular task list, queued creations and changes appear in
+normal task rows and editor previews, without routine sync status.
+Server snapshots and write revisions remain separate from those previews.
+While the app is active, it syncs automatically on connection, on return to the foreground,
 and after new changes enter the queue. Automatic and manual callers share
 one in-flight replay per account. Transient connection and server failures
 retry with bounded backoff; the open list refreshes after applied changes.
-Conflicts are
-durable, block FIFO replay, and preserve the local values for review.
+Conflicts are durable, block FIFO replay, and preserve local values in
+an account-wide conflict section. A manual retry is available after a
+sync failure that needs attention.
 Discarding a conflict requires confirmation and never changes Nextcloud.
 Offline creation in a previously loaded writable list adds the exact
 VTODO to the same queue with a stable task URL and no base ETag. Replay

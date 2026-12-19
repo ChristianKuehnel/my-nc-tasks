@@ -98,6 +98,24 @@ it('backs off after transient failure, stops on conflict, and checks again after
   expect(replay).toHaveBeenCalledTimes(3);
 });
 
+it('reports a non-retryable error so the UI can offer a manual retry', async () => {
+  const notify = jest.fn();
+  const unsubscribe = subscribeAutomaticTaskSync(session, notify);
+  const failure = {
+    status: 'failed' as const,
+    applied: 0,
+    pendingId: 1,
+    error: new CalDAVError('unauthorized', 'Sign-in required'),
+  };
+  jest.mocked(getNetworkStateAsync).mockResolvedValue({ isConnected: true });
+  replay.mockResolvedValueOnce(failure);
+  await renderHook(() => useAutomaticTaskSync(session));
+  await advance(60_000);
+  expect(notify).toHaveBeenCalledWith(failure);
+  expect(replay).toHaveBeenCalledTimes(1);
+  unsubscribe();
+});
+
 it('waits for the foreground, aborts on pause and does not sync after sign-out', async () => {
   AppState.currentState = 'background';
   jest.mocked(getNetworkStateAsync).mockResolvedValue({ isConnected: true });

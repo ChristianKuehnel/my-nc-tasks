@@ -73,12 +73,16 @@ export function useAutomaticTaskSync(session: AuthSession | null) {
       let retry = false;
       try {
         const result = await replayTaskEdits(credentials, controller.signal);
-        if (result.applied > 0 || result.status === 'conflict') {
+        retry =
+          !controller.signal.aborted && result.status === 'failed' && shouldRetry(result.error);
+        if (
+          result.applied > 0 ||
+          result.status === 'conflict' ||
+          (result.status === 'failed' && !retry && !controller.signal.aborted)
+        ) {
           update = result;
           publish();
         }
-        retry =
-          !controller.signal.aborted && result.status === 'failed' && shouldRetry(result.error);
       } catch {
         // A queue storage failure must not become an unhandled rejection.
         // The next foreground/reconnection event or manual retry can try again.

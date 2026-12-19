@@ -95,7 +95,7 @@ it('queues a cached edit with its original revision without attempting a server 
   );
   await fireEvent.changeText(await screen.findByLabelText('Title'), 'Buy oat milk');
   expect(screen.queryByRole('button', { name: 'Repeat options' })).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Save offline' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Save task' }));
   expect(taskEditQueue.enqueue).toHaveBeenCalledWith(
     session,
     expect.objectContaining({ canWrite: true }),
@@ -106,7 +106,36 @@ it('queues a cached edit with its original revision without attempting a server 
   expect(onBack).toHaveBeenCalled();
 });
 
-it('shows pending edits and retains the local payload when sync detects a conflict', async () => {
+it('opens the saved local preview without offering a second write against its original revision', async () => {
+  const cached = { ...item, etag: null, syncRevision: item.etag };
+  jest.mocked(taskEditQueue.list).mockResolvedValue([
+    {
+      id: 1,
+      listUrl: calendar.url,
+      taskUrl: item.url,
+      baseEtag: item.etag,
+      conflicted: 0,
+      payload: editBasicTask(item.resource.serialize(), {
+        summary: 'Buy oat milk',
+        notes: 'Two cartons',
+      }),
+    },
+  ]);
+  await render(
+    <TasksScreen
+      session={session}
+      calendar={{ ...calendar, cachedCanWrite: true }}
+      task={cached}
+      onBack={jest.fn()}
+    />,
+  );
+  expect(await screen.findByRole('header', { name: 'Buy oat milk' })).toBeOnTheScreen();
+  expect(screen.getByText('Two cartons')).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Save task' })).toBeNull();
+  expect(screen.queryByText(/pending local edit/i)).toBeNull();
+});
+
+it('shows a queued edit in the row and retains the local payload if sync detects a conflict', async () => {
   const edit = {
     id: 1,
     listUrl: calendar.url,
@@ -119,15 +148,16 @@ it('shows pending edits and retains the local payload when sync detects a confli
     .mocked(taskEditQueue.list)
     .mockResolvedValueOnce([edit])
     .mockResolvedValueOnce([{ ...edit, conflicted: 1 }]);
-  jest
-    .mocked(replayTaskEdits)
-    .mockResolvedValue({ status: 'conflict', applied: 0, pendingId: edit.id, error: new Error() });
   await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
-  expect(await screen.findByText('Buy oat milk')).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  expect(await screen.findByRole('button', { name: 'Open Buy oat milk' })).toBeOnTheScreen();
+  const [, notify] = jest.mocked(subscribeAutomaticTaskSync).mock.calls[0];
+  await act(async () =>
+    notify({ status: 'conflict', applied: 0, pendingId: edit.id, error: new Error() }),
+  );
   expect(await screen.findByText(/Conflict ·/)).toBeOnTheScreen();
   expect(screen.getByText('Buy oat milk')).toBeOnTheScreen();
-  expect(screen.getByRole('button', { name: 'Sync pending edits' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Open Buy milk' })).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Discard local edit' })).toBeOnTheScreen();
 });
 
@@ -146,13 +176,24 @@ it('refreshes the open task list after automatic replay, without a manual sync',
     payload: updated.resource.serialize(),
   };
   jest.mocked(taskEditQueue.list).mockResolvedValueOnce([edit]).mockResolvedValue([]);
-  jest.mocked(service.listTasks).mockResolvedValueOnce([item]).mockResolvedValue([updated]);
+  let finishRefresh!: (items: (typeof item)[]) => void;
+  jest
+    .mocked(service.listTasks)
+    .mockResolvedValueOnce([item])
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRefresh = resolve;
+      }),
+    );
   await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
-  expect(await screen.findByRole('button', { name: 'Sync pending edits' })).toBeOnTheScreen();
+  expect(await screen.findByRole('button', { name: 'Open Buy oat milk' })).toBeOnTheScreen();
   const [, notify] = jest.mocked(subscribeAutomaticTaskSync).mock.calls[0];
   await act(async () => notify({ status: 'complete', applied: 1 }));
+  expect(screen.getByRole('button', { name: 'Open Buy oat milk' })).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Open Buy milk' })).toBeNull();
+  await act(async () => finishRefresh([updated]));
   expect(await screen.findByRole('button', { name: 'Open Buy oat milk' })).toBeOnTheScreen();
-  expect(screen.queryByRole('button', { name: 'Sync pending edits' })).toBeNull();
+  expect(screen.getByRole('checkbox', { name: 'Complete Buy oat milk' })).toBeEnabled();
   expect(replayTaskEdits).not.toHaveBeenCalled();
 });
 
@@ -180,9 +221,7 @@ it('shows saved tasks while refreshing and uses a warning if Nextcloud is unreac
   expect(onOpenTask).toHaveBeenCalledWith({ ...cached, syncRevision: null });
   expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
   failRequest(new service.CalDAVError('network', 'Network error: fetch failed'));
-  const warning = await screen.findByText(
-    'Couldn’t reach Nextcloud. Showing saved tasks. Sync any pending edits when connected.',
-  );
+  const warning = await screen.findByText('Couldn’t reach Nextcloud. Showing saved tasks.');
   expect(warning).toHaveProp('accessibilityLiveRegion', 'polite');
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByText(/fetch failed/)).toBeNull();
@@ -241,18 +280,23 @@ it('does not show two warnings when both syncing and refreshing fail offline', a
   jest.mocked(readCache.readTasks).mockResolvedValue([{ ...item, etag: null }]);
   jest.mocked(service.listTasks).mockRejectedValue(offline);
   await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
-  await screen.findByText(/Showing saved tasks\. Sync any pending edits/);
-  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  await screen.findByText(/Showing saved tasks/);
+  expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
+  const [, notify] = jest.mocked(subscribeAutomaticTaskSync).mock.calls[0];
+  await act(async () =>
+    notify({ status: 'failed', applied: 0, pendingId: edit.id, error: new Error() }),
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry sync' }));
   expect(replayTaskEdits).toHaveBeenCalledWith(session);
   expect(await screen.findAllByText(/Couldn’t reach Nextcloud/)).toHaveLength(1);
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.getByText('Saved on this device · not synced')).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Open Buy milk' })).toBeOnTheScreen();
   jest.mocked(service.listTasks).mockResolvedValue([item]);
   jest.mocked(replayTaskEdits).mockResolvedValue({ status: 'complete', applied: 1 });
   jest.mocked(taskEditQueue.list).mockResolvedValue([]);
-  await fireEvent.press(screen.getByRole('button', { name: 'Sync pending edits' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry sync' }));
   expect(screen.queryByText(/Couldn’t reach Nextcloud/)).toBeNull();
-  expect(screen.queryByText('Pending edits (1)')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
 });
 
 it('preserves the last successful snapshot when a manual refresh fails', async () => {
@@ -287,7 +331,7 @@ it('preserves the last successful snapshot when a manual refresh fails', async (
   expect(readCache.writeTasks).toHaveBeenCalledTimes(1);
 });
 
-it('adds a task offline and shows it in pending changes without a network write', async () => {
+it('adds a task offline and shows it once as a normal row without a network write', async () => {
   const cached = { ...item, etag: null };
   const offline = new service.CalDAVError('network', 'No connection');
   jest.mocked(readCache.readTasks).mockResolvedValue([cached]);
@@ -302,7 +346,10 @@ it('adds a task offline and shows it in pending changes without a network write'
         taskUrl: `${calendar.url}mock-uid.ics`,
         baseEtag: null,
         conflicted: 0,
-        payload: item.resource.serialize().replace('Buy milk', 'Buy tea'),
+        payload: item.resource
+          .serialize()
+          .replace('UID:item', 'UID:mock-uid')
+          .replace('Buy milk', 'Buy tea'),
       },
     ]);
   await render(
@@ -312,7 +359,7 @@ it('adds a task offline and shows it in pending changes without a network write'
       onBack={jest.fn()}
     />,
   );
-  await screen.findByText(/Showing saved tasks\. Sync any pending edits/);
+  await screen.findByText(/Showing saved tasks/);
   await fireEvent.changeText(screen.getByLabelText('New task title'), 'Buy tea');
   await fireEvent.press(screen.getByRole('button', { name: 'Add task' }));
   expect(taskEditQueue.enqueueCreation).toHaveBeenCalledWith(
@@ -324,8 +371,9 @@ it('adds a task offline and shows it in pending changes without a network write'
   );
   expect(service.createTask).not.toHaveBeenCalled();
   expect(service.listTasks).toHaveBeenCalledTimes(1);
-  expect(await screen.findByText('Buy tea')).toBeOnTheScreen();
-  expect(screen.getByRole('button', { name: 'Sync pending changes' })).toBeOnTheScreen();
+  expect(await screen.findByRole('button', { name: 'Open Buy tea' })).toBeOnTheScreen();
+  expect(screen.getAllByText('Buy tea')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
   expect(screen.getByLabelText('New task title')).toHaveProp('value', '');
 });
 
@@ -626,8 +674,8 @@ it.each([false, true])(
     expect(
       await screen.findByRole('checkbox', { name: 'Buy milk', checked: !wasCompleted }),
     ).toBeDisabled();
-    expect(screen.getByText('Pending sync')).toBeOnTheScreen();
-    expect(screen.getByRole('button', { name: 'Sync pending edits' })).toBeOnTheScreen();
+    expect(screen.queryByText('Pending sync')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
   },
 );
 

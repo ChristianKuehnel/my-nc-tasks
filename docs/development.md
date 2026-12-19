@@ -396,7 +396,8 @@ exercises queue persistence across reopening a real SQLite database and
 conditional replay against mocked DAV responses. To verify on iPhone,
 load a writable disposable task while online, then enable airplane mode
 without closing Expo Go. Reopen the list, edit the cached task title, and
-tap **Save offline**. Check **Pending edits** for the local title.
+tap **Save task**. Check that the normal list row and reopened task show
+the local title without a pending label or a sync button.
 The list should show a non-blocking warning that Nextcloud could not
 be reached, not a raw network error. Pending edits should remain visible.
 Reconnect with the app open and wait for pending edits to sync automatically.
@@ -404,14 +405,14 @@ To verify a conflict, repeat but first change the same task in Nextcloud web
 while the iPhone is still offline. Confirm
 that the local edit remains visible and the server version is unchanged.
 For offline creation, enter a title in the saved writable list and tap
-**Add task**. Confirm that it immediately appears under **Pending
-changes**, then reconnect without tapping the sync button. Verify that
+**Add task**. Confirm that it immediately appears as a normal task row,
+then reconnect. Verify that
 the new task appears once in the list and in Nextcloud.
 
 For offline completion (#130), open a writable list online, then enable
 airplane mode and reopen or refresh the list. Check off an open task and
-reopen a completed one. Verify their changed status and **Pending sync**
-label in the list. Reconnect and verify that the list refreshes and both
+reopen a completed one. Verify their changed status in the list.
+Reconnect and verify that the list refreshes and both
 statuses in Nextcloud. If the task has a local reminder, the pending
 offline completion should leave it scheduled until confirmed by Nextcloud.
 
