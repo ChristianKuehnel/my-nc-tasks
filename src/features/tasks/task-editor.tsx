@@ -26,6 +26,7 @@ export function TaskEditor({
   task,
   writable,
   offline = false,
+  localPreview = false,
   busy,
   onClose,
   onSave,
@@ -37,6 +38,7 @@ export function TaskEditor({
   task: DavTask;
   writable: boolean;
   offline?: boolean;
+  localPreview?: boolean;
   busy: boolean;
   onClose: () => void;
   onSave: (change: TaskMetadataChange) => void;
@@ -94,25 +96,30 @@ export function TaskEditor({
             When both are set, use the same date or time type and choose Due after Start.
           </Text>
           <TaskButton
-            label={offline ? 'Save offline' : 'Save task'}
+            label="Save task"
             disabled={busy || !summary.trim() || !dirty}
             onPress={() => onSave(change)}
           />
         </>
       ) : (
         <>
-          <Text style={{ color: colors.muted }}>
-            {!writable
-              ? 'Read-only task'
-              : recurrence.kind === 'unsupported'
-                ? 'Advanced recurrence · read-only'
-                : offline
-                  ? 'Recurring task · read-only offline'
-                  : 'Recurring task · only its repeat rule can be edited'}
-          </Text>
+          {!localPreview && (
+            <Text style={{ color: colors.muted }}>
+              {!writable
+                ? 'Read-only task'
+                : recurrence.kind === 'unsupported'
+                  ? 'Advanced recurrence · read-only'
+                  : offline
+                    ? 'Recurring task · read-only offline'
+                    : 'Recurring task · only its repeat rule can be edited'}
+            </Text>
+          )}
           {!!entry.notes && <Text style={{ color: colors.text }}>{entry.notes}</Text>}
           {entry.start && <Text style={{ color: colors.text }}>Start: {entry.start.value}</Text>}
           {entry.due && <Text style={{ color: colors.text }}>Due: {entry.due.value}</Text>}
+          {localPreview && entry.priority !== null && (
+            <Text style={{ color: colors.text }}>Priority: {entry.priority}</Text>
+          )}
         </>
       )}
       {writable &&

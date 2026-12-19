@@ -38,7 +38,7 @@ import { TaskButton, TaskField } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
 import { TaskReminder } from './task-reminder';
-import { PendingTaskEdits, readPendingTaskEntry } from './pending-task-edits';
+import { TaskSyncConflicts, readPendingTaskResource } from './task-sync-conflicts';
 import { reconcileListReminders } from './reconcile-list-reminders';
 import { subscribeAutomaticTaskSync } from './use-automatic-task-sync';
 import { rowHierarchyActions, supportsParentLink, taskHierarchy } from './task-hierarchy';
@@ -50,7 +50,6 @@ function TaskRow({
   due,
   busy,
   completed,
-  completionPending,
   onOpen,
   onToggle,
   onDelete,
@@ -61,7 +60,6 @@ function TaskRow({
   due?: string;
   busy: boolean;
   completed: boolean;
-  completionPending: boolean;
   onOpen: () => void;
   onToggle?: () => void;
   onDelete?: () => void;
@@ -127,7 +125,6 @@ function TaskRow({
           >
             {name}
           </Text>
-          {completionPending && <Text style={{ color: colors.muted }}>Pending sync</Text>}
           {due && <Text style={{ color: colors.muted, fontSize: 13 }}>Due {due}</Text>}
         </Pressable>
         {subtasks && (
@@ -240,10 +237,12 @@ export function TasksScreen({
   const [stale, setStale] = useState(!selected);
   const [edits, setEdits] = useState<QueuedTaskEdit[] | null>(null);
   const [queueNotice, setQueueNotice] = useState<TaskNotice | null>(null);
+  const [syncFailed, setSyncFailed] = useState(false);
   const [queueRevision, setQueueRevision] = useState(0);
   const [listRevision, setListRevision] = useState(0);
   const pending = useRef(false);
   const autoUpdate = useRef<boolean | null>(null);
+  const reloadQueueAfterRefresh = useRef(false);
   const accept = useCallback(
     (
       items: DavTask[],
@@ -253,6 +252,10 @@ export function TasksScreen({
     ) => {
       setTasks(items);
       setStale(false);
+      if (reloadQueueAfterRefresh.current) {
+        reloadQueueAfterRefresh.current = false;
+        setQueueRevision((revision) => revision + 1);
+      }
       void readCache.writeTasks(session, calendar.url, items);
       void reconcileListReminders(session, calendar.url, items, previous, startedAt, signal).catch(
         () => {
@@ -283,17 +286,20 @@ export function TasksScreen({
     if (pending.current || refresh === null) return;
     autoUpdate.current = null;
     setQueueNotice(null);
-    setQueueRevision((revision) => revision + 1);
     if (refresh) {
+      reloadQueueAfterRefresh.current = true;
       setStale(true);
       setBusy(true);
       setListRevision((revision) => revision + 1);
+    } else {
+      setQueueRevision((revision) => revision + 1);
     }
   }, []);
 
   useEffect(() => {
     if (selected) return;
     return subscribeAutomaticTaskSync(session, (result) => {
+      setSyncFailed(result.status === 'failed' && !isConnectionError(result.error));
       autoUpdate.current = autoUpdate.current === true || result.applied > 0;
       applyAutoUpdate();
     });
@@ -485,13 +491,15 @@ export function TasksScreen({
     await run(
       async () => {
         const result = await replayTaskEdits(session);
-        setEdits(await taskEditQueue.list(session));
+        setSyncFailed(result.status === 'failed');
+        if (result.applied > 0) reloadQueueAfterRefresh.current = true;
+        else setEdits(await taskEditQueue.list(session));
         if (result.status === 'failed') {
           setQueueNotice(
             isConnectionError(result.error)
               ? {
                   kind: 'warning',
-                  text: 'Couldn’t reach Nextcloud. Your pending edits are saved on this device. Try syncing again when connected.',
+                  text: 'Couldn’t reach Nextcloud. Your changes are saved on this device.',
                 }
               : {
                   kind: 'error',
@@ -571,26 +579,27 @@ export function TasksScreen({
   const editsByTask = new Map(
     edits?.filter(({ listUrl }) => listUrl === calendar.url).map((edit) => [edit.taskUrl, edit]),
   );
-  const queuedCompletion = new Map<string, boolean>();
+  const previews = new Map<string, DavTask>();
   for (const task of selected ? [selected] : (tasks ?? [])) {
     const edit = editsByTask.get(task.url);
-    if (
-      !edit ||
-      edit.conflicted ||
-      edit.baseEtag === null ||
-      edit.baseEtag !== comparisonRevision(task)
-    )
-      continue;
-    const entry = readPendingTaskEntry(edit);
-    if (entry && entry.completed !== taskEntry(task).completed) {
-      queuedCompletion.set(task.url, entry.completed);
-    }
+    if (!edit || edit.conflicted || edit.baseEtag !== comparisonRevision(task)) continue;
+    const resource = readPendingTaskResource(edit);
+    if (resource) previews.set(task.url, { ...task, resource });
   }
-  const isCompleted = (task: DavTask) =>
-    queuedCompletion.get(task.url) ?? taskEntry(task).completed;
-  const hierarchy = taskHierarchy(tasks ?? [], isCompleted);
-  const hierarchyActions = rowHierarchyActions(hierarchy);
-  const completedCount = (tasks?.length ?? 0) - hierarchy.active.size;
+  const displayedTask = (task: DavTask) => previews.get(task.url) ?? task;
+  const savedUrls = new Set(tasks?.map(({ url }) => url));
+  const localCreations = [...editsByTask.values()].flatMap((edit) => {
+    if (edit.conflicted || edit.baseEtag !== null || savedUrls.has(edit.taskUrl)) return [];
+    const resource = readPendingTaskResource(edit);
+    return resource ? [{ url: edit.taskUrl, etag: null, resource }] : [];
+  });
+  const visibleTasks = [...(tasks ?? []), ...localCreations];
+  const isCompleted = (task: DavTask) => taskEntry(displayedTask(task)).completed;
+  const hierarchy = taskHierarchy(visibleTasks, isCompleted);
+  const hierarchyActions = rowHierarchyActions(
+    localCreations.length ? taskHierarchy(tasks ?? [], isCompleted) : hierarchy,
+  );
+  const completedCount = visibleTasks.length - hierarchy.active.size;
   const stack = hierarchy.roots
     .map((item) => ({
       item,
@@ -600,7 +609,7 @@ export function TasksScreen({
     .reverse();
   while (stack.length) {
     const { item, depth, active } = stack.pop()!;
-    const entry = taskEntry(item);
+    const entry = taskEntry(displayedTask(item));
     const children = hierarchy.children.get(item) ?? [];
     const expanded = !collapsed.has(item.url);
     if (expanded) {
@@ -668,7 +677,6 @@ export function TasksScreen({
           name={name}
           busy={busy && !stale}
           completed={isCompleted(item)}
-          completionPending={queuedCompletion.has(item.url)}
           onOpen={() => {
             const saved: SavedTask = {
               ...item,
@@ -736,13 +744,7 @@ export function TasksScreen({
               <Text style={{ color: busy ? colors.muted : colors.action, fontSize: 24 }}>↻</Text>
             </Pressable>
           </View>
-          {!calendar.canWrite && (
-            <Text style={{ color: colors.muted }}>
-              {calendar.cachedCanWrite
-                ? 'Saved list · edits sync when you choose'
-                : 'Read-only list'}
-            </Text>
-          )}
+          {!knownWritable && <Text style={{ color: colors.muted }}>Read-only list</Text>}
           {!selected && stale && tasks !== null && notice?.kind !== 'warning' && (
             <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
           )}
@@ -764,41 +766,51 @@ export function TasksScreen({
             !(queueNotice.kind === 'warning' && notice?.kind === 'warning' && tasks !== null) && (
               <Notice notice={queueNotice} />
             )}
-          {selectedEdit && (
-            <Text style={{ color: selectedEdit.conflicted ? colors.error : colors.muted }}>
-              {selectedEdit.conflicted
-                ? 'This task has a conflicting local edit.'
-                : 'This task has a pending local edit.'}{' '}
-              See Pending edits in the task list.
+          {selectedEdit?.conflicted === 1 && (
+            <Text style={{ color: colors.error }}>
+              This task has a conflicting local edit. See Sync conflicts in the task list.
             </Text>
           )}
           {!selected && edits && (
-            <PendingTaskEdits
+            <TaskSyncConflicts
               edits={edits}
               busy={busy || !calendar.canRead}
-              onSync={() => void syncEdits()}
               onDiscard={(id) => void discardEdit(id)}
             />
+          )}
+          {!selected && syncFailed && !!edits?.length && !edits[0].conflicted && (
+            <View style={{ gap: 8 }}>
+              {!queueNotice && (
+                <Text accessibilityRole="alert" style={{ color: colors.error }}>
+                  Could not sync with Nextcloud. Your changes are saved on this device.
+                </Text>
+              )}
+              <TaskButton
+                label="Retry sync"
+                disabled={busy || !calendar.canRead}
+                onPress={() => void syncEdits()}
+              />
+            </View>
           )}
           {selected ? (
             <TaskEditor
               key={selected.url}
-              task={selected}
+              task={displayedTask(selected)}
+              localPreview={previews.has(selected.url)}
               writable={eligible}
               offline={!onlineEdit}
               busy={busy}
               onClose={back}
               reminder={
-                Platform.OS === 'ios' && (
+                Platform.OS === 'ios' &&
+                selectedEdit?.baseEtag !== null && (
                   <TaskReminder
                     serverUrl={session.serverUrl}
                     loginName={session.loginName}
                     taskUrl={selected.url}
                     listUrl={calendar.url}
-                    taskTitle={taskEntry(selected).summary}
-                    completed={
-                      taskEntry(selected).completed || queuedCompletion.get(selected.url) === true
-                    }
+                    taskTitle={taskEntry(displayedTask(selected)).summary}
+                    completed={taskEntry(selected).completed || isCompleted(selected)}
                     busy={busy}
                   />
                 )
@@ -848,7 +860,9 @@ export function TasksScreen({
                   />
                 </>
               )}
-              {tasks?.length === 0 && <Text style={{ color: colors.muted }}>No tasks yet.</Text>}
+              {tasks?.length === 0 && visibleTasks.length === 0 && (
+                <Text style={{ color: colors.muted }}>No tasks yet.</Text>
+              )}
               <View>{openRows}</View>
               {completedCount > 0 && (
                 <>
@@ -906,7 +920,7 @@ function taskFailure(error: unknown, refreshing: boolean, saved = false): TaskNo
       : 'Couldn’t reach Nextcloud.';
     return {
       kind: 'warning',
-      text: `${prefix} Showing saved tasks. Sync any pending edits when connected.`,
+      text: `${prefix} Showing saved tasks.`,
     };
   }
   const text = error instanceof Error ? error.message : 'Something went wrong.';
