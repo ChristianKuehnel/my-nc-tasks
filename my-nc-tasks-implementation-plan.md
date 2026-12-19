@@ -21,7 +21,7 @@ iPhone or server result applies only to the workflow that was tested.
 | **0 — Bootstrap** | Public repository, PR workflow, pinned Linux tooling, CI, and Expo Go. Hello World and Fast Refresh verified on a physical iPhone on 2026-11-20. EAS build profiles and a smoke workflow are configured. | The native build/install step was waived for the bootstrap gate. A signed build and device install are still required for native distribution. |
 | **1 — Nextcloud basics** | Login Flow v2, MFA and session restore, CalDAV discovery, owned/shared lists, permission-aware mutations, user sharing, and Trash/Restore where supported. Core workflows verified on iPhone and with Nextcloud 35.0.3. | Broader server-version and sharing coverage; see the [compatibility matrix](docs/development.md#phase-1-compatibility-and-verification) for the exact results and limits. |
 | **2 — Tasks and UI** | Task CRUD, metadata and iOS date/time controls, safe repeat-rule editing, same-list subtasks, smart views, and sorting. A single-task same-server move exists in the service layer. | Cross-list move UI, subtree moves, and drag-and-drop. Further icon/layout polish is tracked in [#133](https://github.com/ChristianKuehnel/my-nc-tasks/issues/133). |
-| **3 — Offline and reminders** | SQLite snapshots; cached reads and queued creates, basic edits, completion, reopening and deletion of supported saved tasks; automatic foreground replay with conditional writes and conflict preservation. Regular lists show local changes without routine sync status. One-time iOS reminders work offline, including foreground banners. | Richer conflict resolution, sync-token refresh and invalid-token recovery, and further resilience tests. Device verification of several merged changes is still pending (below). |
+| **3 — Offline and reminders** | SQLite snapshots; cached reads and queued creates, basic edits, completion, reopening and deletion of supported saved tasks; automatic foreground replay with conditional writes and field-level resolution of edit conflicts. Regular lists show local changes without routine sync status. One-time iOS reminders work offline, including foreground banners. | Sync-token refresh and invalid-token recovery, and further resilience tests. Device verification of several merged changes is still pending (below). |
 | **4 — Native iOS and release** | EAS configuration and release instructions exist. CI validates the Expo project and exports an iOS JS bundle. | Signed native build and device install, background-sync implementation and validation, TestFlight, release audit, and App Store submission ([#134](https://github.com/ChristianKuehnel/my-nc-tasks/issues/134)). |
 
 ### Phase 3 verification and next work
@@ -39,7 +39,7 @@ iPhone or server result applies only to the workflow that was tested.
   The [development guide](docs/development.md#queued-edits-phase-34-77)
   contains the device test procedures.
 - **Next implementation work:** finish the resilience checks, including
-  reconnect conflicts and interrupted replay; improve conflict handling;
+  reconnect conflicts and interrupted replay;
   add incremental CalDAV refresh
   where sync tokens are supported. Continue UI polish separately.
 - **Native gate:** a signed iPhone build is needed for an offline cold-start
@@ -297,13 +297,14 @@ release authorization.
   - **Startup refresh (#60):** warm readable task lists while the overview remains usable. Foreground only, with task navigation taking priority. Sync tokens remain separate.
 - **PR 3.4 — Mutation queue and conflict resolution:** queued offline changes, conditional writes, no silent overwrites, deterministic conflict tests and recovery.
   - **First slice (#77):** persist and replay basic task edits using their original strong ETags.
-  - **Editor and queue UI (#79):** save basic edits offline, sync explicitly, and review or discard conflicting local edits. Merge resolution remains separate.
+  - **Editor and queue UI (#79):** save basic edits offline, sync explicitly, and review or discard conflicting local edits.
   - **Offline creation (#88):** add tasks to previously loaded writable lists, with a stable UID and a create-only precondition on replay.
   - **Offline completion and reopening (#130):** queue status changes for supported saved tasks with their original strong revision and reflect them in the list until sync or conflict.
   - **Automatic foreground replay (#132):** sync pending edits on reconnect, startup, and return to the foreground without requiring the retry button.
   - **Local task previews (#137):** show unsynced creates and edits in their normal rows; show sync controls only for failures or conflicts.
   - **Lost write response recovery (#149):** confirm queued creates and edits after an HTTP 412 only if a read-back matches the complete payload; keep real conflicts and retry transient read-back failures.
   - **Offline deletion (#151):** queue confirmed task deletions and recheck permissions, revision, and subtasks before deleting on the server.
+  - **Field-level edit conflict resolution (#155):** compare local and current server values, then requeue selected local fields against the reviewed revision.
 - **PR 3.5 — Local notification scheduling:** Expo Notifications, permissions, add/update/cancel/reschedule reminders, airplane mode, restart reconciliation. Distinguish due dates from actual reminder/`VALARM` semantics; document timezone and iOS limits.
   - **Foreground delivery (#114):** register the iOS presentation handler on startup without opening a task or changing the background schedule.
   - **Completion and deletion (#118):** cancel the device-local schedule after a successful in-app task completion or deletion.

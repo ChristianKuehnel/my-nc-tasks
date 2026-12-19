@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { discoverCalendars } from '@/services/caldav/discovery';
 import type { CalDAVCalendar } from '@/services/caldav/types';
-import { parseVTodoResource } from '@/services/caldav/vtodo';
+import { editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
 import { escapeXmlText } from '@/services/caldav/xml';
 import { migrateStorage } from '@/services/storage/schema';
 import { createTaskEditQueue } from '@/services/storage/task-edit-queue';
@@ -194,6 +194,55 @@ it('keeps conflicts across reopening, does not retry them, and scopes discard to
   expect(await queue.list(account)).toEqual([conflict, waiting]);
   await queue.discardConflict(account, conflict.id);
   expect(await queue.list(account)).toEqual([waiting]);
+});
+
+it('requeues selected local fields against the reviewed revision without replacing other server properties', async () => {
+  await queue.enqueue(account, calendar, task, { summary: 'Local title', notes: 'Local notes' });
+  const queued = (await queue.first(account))!;
+  await queue.markConflict(account, queued.id);
+  const conflicted = (await queue.first(account))!;
+  const serverBody = editBasicTask(source.replace('X-CUSTOM:preserve', 'X-CUSTOM:server'), {
+    notes: 'Server notes',
+  });
+  const reviewed = { ...task, etag: '"reviewed"', resource: parseVTodoResource(serverBody) };
+
+  await expect(
+    queue.resolveEditConflict(other, conflicted, calendar, reviewed, change),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  const replacement = {
+    ...reviewed,
+    resource: parseVTodoResource(serverBody.replace('UID:fixture', 'UID:different')),
+  };
+  await expect(
+    queue.resolveEditConflict(account, conflicted, calendar, replacement, change),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(await queue.first(account)).toEqual(conflicted);
+
+  await queue.resolveEditConflict(account, conflicted, calendar, reviewed, {
+    summary: 'Local title',
+  });
+  const rebased = (await queue.first(account))!;
+  expect(rebased).toMatchObject({
+    id: queued.id,
+    conflicted: 0,
+    baseEtag: '"reviewed"',
+    payload: serverBody.replace('SUMMARY:Old', 'SUMMARY:Local title'),
+  });
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(new Response(serverBody.replace('Server notes', 'Newer server notes')));
+  const replay = createTaskEditReplayer(queue, { fetchImpl });
+  await expect(replay(account)).resolves.toMatchObject({ status: 'conflict', applied: 0 });
+  expect(fetchImpl).toHaveBeenNthCalledWith(
+    1,
+    task.url,
+    expect.objectContaining({
+      method: 'PUT',
+      headers: expect.objectContaining({ 'If-Match': '"reviewed"' }),
+    }),
+  );
+  expect(await queue.first(account)).toEqual({ ...rebased, conflicted: 1 });
 });
 
 it.each([201, 412])(

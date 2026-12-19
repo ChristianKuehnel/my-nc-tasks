@@ -413,6 +413,13 @@ Reconnect with the app open and wait for pending edits to sync automatically.
 To verify a conflict, repeat but first change the same task in Nextcloud web
 while the iPhone is still offline. Confirm
 that the local edit remains visible and the server version is unchanged.
+For field-level resolution (#155), give a disposable task different titles
+on the offline iPhone and in Nextcloud, and also edit its notes in
+Nextcloud. After reconnecting, tap **Compare with Nextcloud**, select only
+the local title, and tap **Apply selected fields**. Verify automatic sync
+uses the local title and keeps the Nextcloud notes. To test a second
+conflict, change the Nextcloud task again after opening the comparison
+but before applying; the newer server change should stay intact.
 Queue tests also simulate a lost PUT response: a later HTTP 412 is
 acknowledged only after an exact read-back of the queued VTODO. A change
 to any property remains a conflict; read-back failures keep the write saved.

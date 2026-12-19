@@ -510,6 +510,13 @@ Conflicts are durable, block FIFO replay, and preserve local values in
 an account-wide conflict section. A manual retry is available after a
 sync failure that needs attention.
 Discarding a conflict requires confirmation and never changes Nextcloud.
+For a conflicting basic edit, **Compare with Nextcloud** reads the current
+task and displays differences in title, notes, priority, start, due and
+completion status. Applying selected local fields updates the conflicted
+queue entry in place, using the reviewed server body and strong ETag.
+Unselected fields and unknown properties come from that server body.
+Replay remains conditional: a newer server change can trigger a new
+conflict. Creation and deletion conflicts still use the discard flow.
 Offline creation in a previously loaded writable list adds the exact
 VTODO to the same queue with a stable task URL and no base ETag. Replay
 checks current permissions and uses `If-None-Match: *`, never replacing
