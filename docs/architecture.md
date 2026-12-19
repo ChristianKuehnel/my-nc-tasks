@@ -510,9 +510,10 @@ Conflicts are durable, block FIFO replay, and preserve local values in
 an account-wide conflict section. A manual retry is available after a
 sync failure that needs attention.
 Discarding a conflict requires confirmation and never changes Nextcloud.
-For a conflicting basic edit, **Compare with Nextcloud** reads the current
-task and displays differences in title, notes, priority, start, due and
-completion status. Applying selected local fields updates the conflicted
+For a conflicting basic edit, **Compare with Nextcloud** locates the
+current task by URL in a fresh list read, using the same body and revision
+source as list refresh for owned or shared lists. It displays differences
+in title, notes, priority, start, due and completion status. Applying selected local fields updates the conflicted
 queue entry in place, using the reviewed server body and strong ETag.
 Unselected fields and unknown properties come from that server body.
 Replay remains conditional: a newer server change can trigger a new

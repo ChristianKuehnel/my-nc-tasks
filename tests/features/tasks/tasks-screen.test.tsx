@@ -42,7 +42,6 @@ jest.mock('@/services/caldav', () => ({
   ...jest.requireActual('@/services/caldav'),
   listTasks: jest.fn(),
   discoverCalendars: jest.fn(),
-  readTask: jest.fn(),
   createTask: jest.fn(),
   updateTask: jest.fn(),
   deleteTask: jest.fn(),
@@ -167,7 +166,8 @@ it('shows a queued edit in the row and retains the local payload if sync detects
   expect(screen.getByRole('button', { name: 'Discard local edit' })).toBeOnTheScreen();
 });
 
-it('compares a conflict with Nextcloud and reapplies only explicitly selected local fields', async () => {
+it('uses a fresh task report to resolve a conflict in a shared list after reconnecting', async () => {
+  const shared = { ...calendar, isOwned: false, isSharedWithMe: true };
   const edit = {
     id: 1,
     kind: 'basic-task-edit' as const,
@@ -187,22 +187,30 @@ it('compares a conflict with Nextcloud and reapplies only explicitly selected lo
   };
   jest.mocked(taskEditQueue.list).mockResolvedValueOnce([edit]).mockResolvedValueOnce([]);
   jest.mocked(service.discoverCalendars).mockResolvedValue({
-    calendars: [calendar],
+    calendars: [shared],
     principalUrl: `${session.serverUrl}/principal/`,
     homeSetUrl: `${session.serverUrl}/home/`,
     davRootUrl: `${session.serverUrl}/dav/`,
-    capabilities: { sharing: false },
+    capabilities: { sharing: true },
   });
-  jest.mocked(service.readTask).mockResolvedValue(server);
-  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
-  await fireEvent.press(await screen.findByRole('button', { name: 'Compare with Nextcloud' }));
-  expect(service.readTask).toHaveBeenCalledWith(session, calendar, item.url, undefined);
+  jest
+    .mocked(service.listTasks)
+    .mockResolvedValueOnce([item])
+    .mockRejectedValueOnce(new service.CalDAVError('network', 'Offline'))
+    .mockResolvedValueOnce([{ ...item, url: `${calendar.url}other.ics` }, server]);
+  await render(<TasksScreen session={session} calendar={shared} onBack={jest.fn()} />);
+  const compare = await screen.findByRole('button', { name: 'Compare with Nextcloud' });
+  await fireEvent.press(compare);
+  expect(await screen.findByText(/Try the comparison again when connected/)).toBeOnTheScreen();
+  expect(taskEditQueue.resolveEditConflict).not.toHaveBeenCalled();
+  await fireEvent.press(compare);
+  expect(service.listTasks).toHaveBeenNthCalledWith(3, session, shared, undefined);
   expect(await screen.findByText('Nextcloud: One carton')).toBeOnTheScreen();
   const apply = screen.getByRole('button', { name: 'Apply selected fields' });
   expect(apply).toBeDisabled();
   await fireEvent.press(screen.getByRole('checkbox', { name: 'Use local Title: Buy oat milk' }));
   await fireEvent.press(apply);
-  expect(taskEditQueue.resolveEditConflict).toHaveBeenCalledWith(session, edit, calendar, server, {
+  expect(taskEditQueue.resolveEditConflict).toHaveBeenCalledWith(session, edit, shared, server, {
     summary: 'Buy oat milk',
   });
   expect(service.updateTask).not.toHaveBeenCalled();

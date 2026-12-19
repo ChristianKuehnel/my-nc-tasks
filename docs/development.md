@@ -420,6 +420,10 @@ the local title, and tap **Apply selected fields**. Verify automatic sync
 uses the local title and keeps the Nextcloud notes. To test a second
 conflict, change the Nextcloud task again after opening the comparison
 but before applying; the newer server change should stay intact.
+Repeat the comparison in a list shared with write access (#157). The
+comparison should show the same current title as a list refresh. If
+opened while offline, it should explain that Nextcloud is unreachable
+and allow a retry after reconnecting.
 Queue tests also simulate a lost PUT response: a later HTTP 412 is
 acknowledged only after an exact read-back of the queued VTODO. A change
 to any property remains a conflict; read-back failures keep the write saved.
