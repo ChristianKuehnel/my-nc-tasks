@@ -6,7 +6,10 @@ export function supportsParentLink(task: DavTask): boolean {
   return kind === 'none' || kind === 'unavailable';
 }
 
-export function taskHierarchy(tasks: readonly DavTask[]) {
+export function taskHierarchy(
+  tasks: readonly DavTask[],
+  isCompleted = (task: DavTask) => taskEntry(task).completed,
+) {
   const byUid = new Map<string, DavTask | null>();
   const parents = new Map<DavTask, DavTask>();
   const children = new Map<DavTask, DavTask[]>();
@@ -52,7 +55,7 @@ export function taskHierarchy(tasks: readonly DavTask[]) {
   }
   const active = new Set<DavTask>();
   for (const task of tasks) {
-    if (taskEntry(task).completed) continue;
+    if (isCompleted(task)) continue;
     let node: DavTask | undefined = task;
     while (node && !active.has(node)) {
       active.add(node);

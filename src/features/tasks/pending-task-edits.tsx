@@ -25,7 +25,7 @@ export function PendingTaskEdits({
         {hasNewTasks ? 'Pending changes' : 'Pending edits'} ({edits.length})
       </Text>
       {edits.map((edit) => {
-        const entry = preview(edit);
+        const entry = readPendingTaskEntry(edit);
         return (
           <View key={edit.id} style={{ gap: 4, backgroundColor: colors.surface, padding: 8 }}>
             <Text style={{ color: colors.text }}>{entry?.summary || 'Untitled task'}</Text>
@@ -40,6 +40,11 @@ export function PendingTaskEdits({
             </Text>
             {edit.conflicted === 1 && (
               <>
+                {entry && edit.baseEtag !== null && (
+                  <Text style={{ color: colors.text }}>
+                    Status: {entry.completed ? 'Completed' : 'Open'}
+                  </Text>
+                )}
                 {!!entry?.notes && <Text style={{ color: colors.text }}>{entry.notes}</Text>}
                 {entry?.start && (
                   <Text style={{ color: colors.text }}>Start: {entry.start.value}</Text>
@@ -80,7 +85,7 @@ export function PendingTaskEdits({
   );
 }
 
-function preview(edit: QueuedTaskEdit) {
+export function readPendingTaskEntry(edit: QueuedTaskEdit) {
   try {
     return parseVTodoResource(edit.payload).occurrences[0];
   } catch {

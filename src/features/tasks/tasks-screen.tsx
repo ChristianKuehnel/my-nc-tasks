@@ -38,7 +38,7 @@ import { TaskButton, TaskField } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
 import { TaskReminder } from './task-reminder';
-import { PendingTaskEdits } from './pending-task-edits';
+import { PendingTaskEdits, readPendingTaskEntry } from './pending-task-edits';
 import { reconcileListReminders } from './reconcile-list-reminders';
 import { rowHierarchyActions, supportsParentLink, taskHierarchy } from './task-hierarchy';
 import { taskEntry } from './smart-views';
@@ -49,6 +49,7 @@ function TaskRow({
   due,
   busy,
   completed,
+  completionPending,
   onOpen,
   onToggle,
   onDelete,
@@ -59,6 +60,7 @@ function TaskRow({
   due?: string;
   busy: boolean;
   completed: boolean;
+  completionPending: boolean;
   onOpen: () => void;
   onToggle?: () => void;
   onDelete?: () => void;
@@ -124,6 +126,7 @@ function TaskRow({
           >
             {name}
           </Text>
+          {completionPending && <Text style={{ color: colors.muted }}>Pending sync</Text>}
           {due && <Text style={{ color: colors.muted, fontSize: 13 }}>Due {due}</Text>}
         </Pressable>
         {subtasks && (
@@ -357,6 +360,7 @@ export function TasksScreen({
   }
 
   const canWrite = calendar.canWrite && !stale;
+  const knownWritable = calendar.canWrite || calendar.cachedCanWrite === true;
 
   async function removeFinishedReminder(taskUrl: string) {
     if (Platform.OS !== 'ios') return;
@@ -379,15 +383,14 @@ export function TasksScreen({
     edits !== null &&
     !selectedEdit &&
     !!selectedRevision &&
-    (onlineEdit ||
-      (selected?.etag === null && (calendar.canWrite || calendar.cachedCanWrite === true)));
+    (onlineEdit || (selected?.etag === null && knownWritable));
 
   async function saveEdit(change: TaskMetadataChange) {
     if (!selected || !selectedRevision || !eligible) return;
     const enqueue = () =>
       taskEditQueue.enqueue(
         session,
-        { ...calendar, canWrite: calendar.canWrite || calendar.cachedCanWrite === true },
+        { ...calendar, canWrite: knownWritable },
         { ...selected, etag: selectedRevision },
         change,
       );
@@ -405,6 +408,46 @@ export function TasksScreen({
       },
       undefined,
       !onlineEdit,
+    );
+  }
+
+  function toggleCompletion(item: DavTask, revision: string, completed: boolean, online: boolean) {
+    const change = { completed, at: new Date() };
+    void run(
+      async () => {
+        if (online) {
+          try {
+            await updateTask(session, calendar, item, change, options);
+            if (completed) await removeFinishedReminder(item.url);
+            return;
+          } catch (error) {
+            if (!isConnectionError(error)) throw error;
+            setStale(true);
+            setNotice(taskFailure(error, true));
+          }
+        } else if (notice?.kind === 'warning') {
+          setNotice(notice);
+        }
+        await taskEditQueue.enqueue(
+          session,
+          { ...calendar, canWrite: true },
+          { ...item, etag: revision },
+          change,
+        );
+        try {
+          setEdits(await taskEditQueue.list(session));
+        } catch {
+          // Do not allow another write against a task whose queue state is unknown.
+          setEdits(null);
+          setQueueNotice({
+            kind: 'error',
+            text: 'Task status saved on this device. Reopen this list to see pending changes.',
+          });
+        }
+        return 'queued-locally';
+      },
+      undefined,
+      !online,
     );
   }
 
@@ -495,7 +538,27 @@ export function TasksScreen({
   const addDisabled = busy || (!canWrite && !canAddLocally) || edits === null;
   const openRows: ReactElement[] = [];
   const completedRows: ReactElement[] = [];
-  const hierarchy = taskHierarchy(tasks ?? []);
+  const editsByTask = new Map(
+    edits?.filter(({ listUrl }) => listUrl === calendar.url).map((edit) => [edit.taskUrl, edit]),
+  );
+  const queuedCompletion = new Map<string, boolean>();
+  for (const task of selected ? [selected] : (tasks ?? [])) {
+    const edit = editsByTask.get(task.url);
+    if (
+      !edit ||
+      edit.conflicted ||
+      edit.baseEtag === null ||
+      edit.baseEtag !== comparisonRevision(task)
+    )
+      continue;
+    const entry = readPendingTaskEntry(edit);
+    if (entry && entry.completed !== taskEntry(task).completed) {
+      queuedCompletion.set(task.url, entry.completed);
+    }
+  }
+  const isCompleted = (task: DavTask) =>
+    queuedCompletion.get(task.url) ?? taskEntry(task).completed;
+  const hierarchy = taskHierarchy(tasks ?? [], isCompleted);
   const hierarchyActions = rowHierarchyActions(hierarchy);
   const completedCount = (tasks?.length ?? 0) - hierarchy.active.size;
   const stack = hierarchy.roots
@@ -517,13 +580,18 @@ export function TasksScreen({
     }
     const name = entry.summary || 'Untitled task';
     const recurrence = readTaskRecurrence(item.resource.serialize());
-    const basic =
-      canWrite &&
+    const revision = comparisonRevision(item);
+    const mutable =
       edits !== null &&
-      !edits.some(({ taskUrl }) => taskUrl === item.url) &&
-      !!item.etag &&
-      !item.etag.startsWith('W/') &&
+      !editsByTask.has(item.url) &&
+      revision !== null &&
       (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
+    const basic = mutable && canWrite && item.etag === revision;
+    const offlineToggle =
+      !busy &&
+      mutable &&
+      knownWritable &&
+      (notice?.kind === 'warning' || calendar.cachedCanWrite === true);
     const rows = active ? openRows : completedRows;
     rows.push(
       <View key={item.url} style={{ marginStart: Math.min(depth, 4) * 16 }}>
@@ -557,7 +625,7 @@ export function TasksScreen({
               ? {
                   expanded,
                   total: children.length,
-                  done: children.filter((child) => taskEntry(child).completed).length,
+                  done: children.filter(isCompleted).length,
                   toggle: () =>
                     setCollapsed((previous) => {
                       const next = new Set(previous);
@@ -569,7 +637,8 @@ export function TasksScreen({
           }
           name={name}
           busy={busy && !stale}
-          completed={entry.completed}
+          completed={isCompleted(item)}
+          completionPending={queuedCompletion.has(item.url)}
           onOpen={() => {
             const saved: SavedTask = {
               ...item,
@@ -580,18 +649,8 @@ export function TasksScreen({
           }}
           due={entry.due?.value}
           onToggle={
-            basic
-              ? () =>
-                  void run(async () => {
-                    await updateTask(
-                      session,
-                      calendar,
-                      item,
-                      { completed: !entry.completed, at: new Date() },
-                      options,
-                    );
-                    if (!entry.completed) await removeFinishedReminder(item.url);
-                  })
+            (basic || offlineToggle) && revision !== null
+              ? () => toggleCompletion(item, revision, !entry.completed, basic)
               : undefined
           }
           onDelete={
@@ -707,7 +766,9 @@ export function TasksScreen({
                     taskUrl={selected.url}
                     listUrl={calendar.url}
                     taskTitle={taskEntry(selected).summary}
-                    completed={taskEntry(selected).completed}
+                    completed={
+                      taskEntry(selected).completed || queuedCompletion.get(selected.url) === true
+                    }
                     busy={busy}
                   />
                 )

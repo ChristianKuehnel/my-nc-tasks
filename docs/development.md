@@ -407,6 +407,13 @@ For offline creation, enter a title in the saved writable list and tap
 changes**, then reconnect and tap **Sync pending changes**. Verify that
 the new task appears once in the list and in Nextcloud.
 
+For offline completion (#130), open a writable list online, then enable
+airplane mode and reopen or refresh the list. Check off an open task and
+reopen a completed one. Verify their changed status and **Pending sync**
+label in the list. Reconnect, tap **Sync pending edits**, and verify both
+statuses in Nextcloud. If the task has a local reminder, the pending
+offline completion should leave it scheduled until confirmed by Nextcloud.
+
 ### Local reminders on iPhone (#106)
 
 In Expo Go open a task, tap **Remind me**, and use the native iOS date
