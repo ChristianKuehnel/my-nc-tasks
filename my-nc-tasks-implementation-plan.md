@@ -301,6 +301,7 @@ release authorization.
   - **Offline completion and reopening (#130):** queue status changes for supported saved tasks with their original strong revision and reflect them in the list until sync or conflict.
   - **Automatic foreground replay (#132):** sync pending edits on reconnect, startup, and return to the foreground without requiring the retry button.
   - **Local task previews (#137):** show unsynced creates and edits in their normal rows; show sync controls only for failures or conflicts.
+  - **Lost write response recovery (#149):** confirm queued creates and edits after an HTTP 412 only if a read-back matches the complete payload; keep real conflicts and retry transient read-back failures.
 - **PR 3.5 — Local notification scheduling:** Expo Notifications, permissions, add/update/cancel/reschedule reminders, airplane mode, restart reconciliation. Distinguish due dates from actual reminder/`VALARM` semantics; document timezone and iOS limits.
   - **Foreground delivery (#114):** register the iOS presentation handler on startup without opening a task or changing the background schedule.
   - **Completion and deletion (#118):** cancel the device-local schedule after a successful in-app task completion or deletion.

@@ -410,6 +410,9 @@ Reconnect with the app open and wait for pending edits to sync automatically.
 To verify a conflict, repeat but first change the same task in Nextcloud web
 while the iPhone is still offline. Confirm
 that the local edit remains visible and the server version is unchanged.
+Queue tests also simulate a lost PUT response: a later HTTP 412 is
+acknowledged only after an exact read-back of the queued VTODO. A change
+to any property remains a conflict; read-back failures keep the write saved.
 For offline creation, enter a title in the saved writable list and tap
 **Add task**. Confirm that it immediately appears as a normal task row,
 then reconnect. Verify that

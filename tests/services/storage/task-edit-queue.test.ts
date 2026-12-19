@@ -126,10 +126,21 @@ it('replays FIFO, acknowledges only confirmed writes, and stops at a conflict', 
   const fetchImpl = jest
     .fn()
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
-    .mockResolvedValueOnce(new Response(null, { status: 412 }));
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(
+      new Response(
+        source
+          .replace('SUMMARY:Old', 'SUMMARY:Updated')
+          .replace('X-CUSTOM:preserve', 'X-CUSTOM:server'),
+      ),
+    );
   const replay = createTaskEditReplayer(queue, { fetchImpl });
   await expect(replay(account)).resolves.toMatchObject({ status: 'conflict', applied: 1 });
-  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([task.url, second.url]);
+  expect(fetchImpl.mock.calls.map(([url, request]) => [url, request.method])).toEqual([
+    [task.url, 'PUT'],
+    [second.url, 'PUT'],
+    [second.url, 'GET'],
+  ]);
   expect(fetchImpl).toHaveBeenNthCalledWith(
     1,
     task.url,
@@ -162,7 +173,10 @@ it('retains edits when discovery fails or the list is no longer writable', async
 it('keeps conflicts across reopening, does not retry them, and scopes discard to the account', async () => {
   await queue.enqueue(account, calendar, task, change);
   await queue.enqueue(account, calendar, second, change);
-  const fetchImpl = jest.fn().mockResolvedValueOnce(new Response(null, { status: 412 }));
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(new Response(source));
   await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject({
     status: 'conflict',
   });
@@ -173,7 +187,7 @@ it('keeps conflicts across reopening, does not retry them, and scopes discard to
   await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject({
     status: 'conflict',
   });
-  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
   await queue.discardConflict(other, conflict.id);
   await queue.discardConflict(account, waiting.id);
   expect(await queue.list(account)).toEqual([conflict, waiting]);
@@ -195,12 +209,16 @@ it.each([201, 412])(
     await open();
     const creation = await queue.first(account);
     expect(creation).toMatchObject({ taskUrl: `${calendar.url}new-task.ics`, baseEtag: null });
-    const fetchImpl = jest.fn().mockResolvedValueOnce(new Response(null, { status }));
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(new Response(source));
     await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject(
       status === 201 ? { status: 'complete', applied: 1 } : { status: 'conflict', applied: 0 },
     );
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(fetchImpl).toHaveBeenCalledWith(
+    expect(fetchImpl).toHaveBeenCalledTimes(status === 201 ? 1 : 2);
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      1,
       creation?.taskUrl,
       expect.objectContaining({
         method: 'PUT',
@@ -212,6 +230,61 @@ it.each([201, 412])(
     else expect(await queue.first(account)).toEqual({ ...creation, conflicted: 1 });
   },
 );
+
+it.each(['creation', 'edit'] as const)(
+  'acknowledges a queued %s only after reading back its exact payload following a lost response',
+  async (kind) => {
+    if (kind === 'creation') {
+      await queue.enqueueCreation(account, calendar, 'new-task', 'New task', new Date());
+    } else {
+      await queue.enqueue(account, calendar, task, change);
+    }
+    const pending = (await queue.first(account))!;
+    const fetchImpl = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('Connection lost after write'))
+      .mockResolvedValueOnce(new Response(null, { status: 412 }))
+      .mockResolvedValueOnce(new Response(pending.payload, { headers: { ETag: '"current"' } }));
+    const replay = createTaskEditReplayer(queue, { fetchImpl });
+    await expect(replay(account)).resolves.toMatchObject({ status: 'failed', applied: 0 });
+    expect(await queue.first(account)).toEqual(pending);
+    await expect(replay(account)).resolves.toEqual({ status: 'complete', applied: 1 });
+    expect(await queue.first(account)).toBeNull();
+    const precondition =
+      pending.baseEtag === null ? { 'If-None-Match': '*' } : { 'If-Match': pending.baseEtag };
+    expect(fetchImpl.mock.calls).toEqual([
+      [
+        pending.taskUrl,
+        expect.objectContaining({ method: 'PUT', headers: expect.objectContaining(precondition) }),
+      ],
+      [
+        pending.taskUrl,
+        expect.objectContaining({ method: 'PUT', headers: expect.objectContaining(precondition) }),
+      ],
+      [pending.taskUrl, expect.objectContaining({ method: 'GET' })],
+    ]);
+  },
+);
+
+it('keeps an unconfirmed write retryable when read-back is temporarily unavailable', async () => {
+  await queue.enqueue(account, calendar, task, change);
+  const pending = (await queue.first(account))!;
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(new Response(pending.payload));
+  const replay = createTaskEditReplayer(queue, { fetchImpl });
+  await expect(replay(account)).resolves.toMatchObject({
+    status: 'failed',
+    applied: 0,
+    error: { status: 503 },
+  });
+  expect(await queue.first(account)).toEqual(pending);
+  await expect(replay(account)).resolves.toEqual({ status: 'complete', applied: 1 });
+  expect(await queue.first(account)).toBeNull();
+});
 
 it('does not overlap replay for an account or discard a write with no confirmed response', async () => {
   await queue.enqueue(account, calendar, task, change);
@@ -235,9 +308,11 @@ it('does not overlap replay for an account or discard a write with no confirmed 
   fail(new Error('Connection lost'));
   await expect(pending).resolves.toMatchObject({ status: 'failed', applied: 0 });
   expect(await queue.first(account)).toMatchObject({ baseEtag: task.etag });
-  fetchImpl.mockResolvedValueOnce(new Response(null, { status: 412 }));
+  fetchImpl
+    .mockResolvedValueOnce(new Response(null, { status: 412 }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
   await expect(replay(account)).resolves.toMatchObject({ status: 'conflict', applied: 0 });
-  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(fetchImpl).toHaveBeenCalledTimes(3);
 });
 
 it('drains confirmed edits without touching another account’s queue', async () => {
