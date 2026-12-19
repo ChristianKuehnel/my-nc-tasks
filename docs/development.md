@@ -425,6 +425,13 @@ Reconnect and verify that the list refreshes and both
 statuses in Nextcloud. If the task has a local reminder, the pending
 offline completion should leave it scheduled until confirmed by Nextcloud.
 
+For offline deletion (#151), open a writable list online, then enable
+airplane mode and refresh. Delete a disposable task without subtasks
+from its row menu and confirm. It should disappear from the list on the
+iPhone. Reconnect and verify it is deleted in Nextcloud. In a separate
+test, edit that task in the browser while the iPhone is still offline;
+reconnecting should show a sync conflict and leave the server task intact.
+
 ### Local reminders on iPhone (#106)
 
 In Expo Go open a task, tap **Remind me**, and use the native iOS date

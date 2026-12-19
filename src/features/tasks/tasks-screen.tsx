@@ -480,17 +480,49 @@ export function TasksScreen({
           { ...item, etag: revision },
           change,
         );
-        try {
-          setEdits(await taskEditQueue.list(session));
-        } catch {
-          // Do not allow another write against a task whose queue state is unknown.
-          setEdits(null);
-          setQueueNotice({
-            kind: 'error',
-            text: 'Task status saved on this device. Reopen this list to see pending changes.',
-          });
+        return showQueuedChange();
+      },
+      undefined,
+      !online,
+    );
+  }
+
+  async function showQueuedChange() {
+    try {
+      setEdits(await taskEditQueue.list(session));
+    } catch {
+      // Do not allow another write against a task whose queue state is unknown.
+      setEdits(null);
+      setQueueNotice({
+        kind: 'error',
+        text: 'Change saved on this device. Reopen this list to see it.',
+      });
+    }
+    return 'queued-locally';
+  }
+
+  function removeTask(item: DavTask, revision: string, online: boolean) {
+    void run(
+      async () => {
+        if (online) {
+          try {
+            await deleteTask(session, calendar, item, options);
+            await removeFinishedReminder(item.url);
+            return;
+          } catch (error) {
+            if (!isConnectionError(error)) throw error;
+            setStale(true);
+            setNotice(taskFailure(error, true));
+          }
+        } else if (notice?.kind === 'warning') {
+          setNotice(notice);
         }
-        return 'queued-locally';
+        await taskEditQueue.enqueueDeletion(
+          session,
+          { ...calendar, canWrite: true },
+          { ...item, etag: revision },
+        );
+        return showQueuedChange();
       },
       undefined,
       !online,
@@ -591,9 +623,14 @@ export function TasksScreen({
     edits?.filter(({ listUrl }) => listUrl === calendar.url).map((edit) => [edit.taskUrl, edit]),
   );
   const previews = new Map<string, DavTask>();
+  const pendingDeletes = new Set<string>();
   for (const task of selected ? [selected] : (tasks ?? [])) {
     const edit = editsByTask.get(task.url);
     if (!edit || edit.conflicted || edit.baseEtag !== comparisonRevision(task)) continue;
+    if (edit.kind === 'task-delete') {
+      pendingDeletes.add(task.url);
+      continue;
+    }
     const resource = readPendingTaskResource(edit);
     if (resource) previews.set(task.url, { ...task, resource });
   }
@@ -604,11 +641,21 @@ export function TasksScreen({
     const resource = readPendingTaskResource(edit);
     return resource ? [{ url: edit.taskUrl, etag: null, resource }] : [];
   });
-  const visibleTasks = [...(tasks ?? []), ...localCreations];
+  const visibleServerTasks = (tasks ?? []).filter(({ url }) => !pendingDeletes.has(url));
+  const visibleTasks = [...visibleServerTasks, ...localCreations];
+  const parentsWithChildren = new Set(
+    (tasks ?? []).flatMap(({ resource }) =>
+      resource.occurrences.flatMap(({ uid, relationships }) =>
+        relationships
+          .filter((link) => link.type === 'PARENT' && link.uid !== uid)
+          .map(({ uid }) => uid),
+      ),
+    ),
+  );
   const isCompleted = (task: DavTask) => taskEntry(displayedTask(task)).completed;
   const hierarchy = taskHierarchy(visibleTasks, isCompleted);
   const hierarchyActions = rowHierarchyActions(
-    localCreations.length ? taskHierarchy(tasks ?? [], isCompleted) : hierarchy,
+    localCreations.length ? taskHierarchy(visibleServerTasks, isCompleted) : hierarchy,
   );
   const completedCount = visibleTasks.length - hierarchy.active.size;
   const stack = hierarchy.roots
@@ -637,7 +684,7 @@ export function TasksScreen({
       revision !== null &&
       (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
     const basic = mutable && canWrite && item.etag === revision;
-    const offlineToggle =
+    const offlineWrite =
       !busy &&
       mutable &&
       knownWritable &&
@@ -698,25 +745,27 @@ export function TasksScreen({
           }}
           due={entry.due?.value}
           onToggle={
-            (basic || offlineToggle) && revision !== null
+            (basic || offlineWrite) && revision !== null
               ? () => toggleCompletion(item, revision, !entry.completed, basic)
               : undefined
           }
           onDelete={
-            basic && children.length === 0
+            (basic || offlineWrite) && revision !== null && !parentsWithChildren.has(entry.uid)
               ? () =>
-                  Alert.alert('Delete task?', `Remove “${name}” from this list?`, [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Delete',
-                      style: 'destructive',
-                      onPress: () =>
-                        void run(async () => {
-                          await deleteTask(session, calendar, item, options);
-                          await removeFinishedReminder(item.url);
-                        }),
-                    },
-                  ])
+                  Alert.alert(
+                    'Delete task?',
+                    basic
+                      ? `Remove “${name}” from this list?`
+                      : `Remove “${name}” when Nextcloud is reachable again?`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Delete',
+                        style: 'destructive',
+                        onPress: () => removeTask(item, revision, basic),
+                      },
+                    ],
+                  )
               : undefined
           }
         />
@@ -884,7 +933,7 @@ export function TasksScreen({
                   />
                 </View>
               )}
-              {tasks?.length === 0 && visibleTasks.length === 0 && (
+              {tasks !== null && visibleTasks.length === 0 && (
                 <Text style={{ color: colors.muted }}>No tasks yet.</Text>
               )}
               <View>{openRows}</View>

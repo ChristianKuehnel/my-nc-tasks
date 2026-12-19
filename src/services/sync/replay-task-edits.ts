@@ -1,7 +1,12 @@
 import { discoverCalendars } from '@/services/caldav/discovery';
 import { CalDAVError } from '@/services/caldav/http';
 import type { MutationDeps } from '@/services/caldav/mutations';
-import { putPreparedTaskCreation, putPreparedTaskEdit, readTask } from '@/services/caldav/tasks';
+import {
+  putPreparedTaskCreation,
+  putPreparedTaskEdit,
+  readTask,
+  replayTaskDeletion,
+} from '@/services/caldav/tasks';
 import type { CalDAVCalendar, CalDAVCredentials } from '@/services/caldav/types';
 import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
 
@@ -16,10 +21,14 @@ async function applyQueuedWrite(
   deps: MutationDeps,
   signal?: AbortSignal,
 ) {
+  if (edit.kind === 'task-delete') {
+    await replayTaskDeletion(credentials, calendar, edit, { ...deps, signal });
+    return;
+  }
   try {
-    if (edit.baseEtag === null) await putPreparedTaskCreation(credentials, calendar, edit, deps);
-    else
-      await putPreparedTaskEdit(credentials, calendar, { ...edit, baseEtag: edit.baseEtag }, deps);
+    if (edit.kind === 'task-create')
+      await putPreparedTaskCreation(credentials, calendar, edit, deps);
+    else await putPreparedTaskEdit(credentials, calendar, edit, deps);
   } catch (error) {
     if (!(error instanceof CalDAVError) || error.status !== 412) throw error;
 
