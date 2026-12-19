@@ -73,6 +73,12 @@ const migrations = [
   );
   `,
   `ALTER TABLE pending_operations ADD COLUMN conflicted INTEGER NOT NULL DEFAULT 0 CHECK (conflicted IN (0, 1));`,
+  `
+  CREATE TABLE task_reminder_bindings (
+    notification_id TEXT PRIMARY KEY NOT NULL,
+    payload TEXT NOT NULL
+  );
+  `,
 ] as const;
 
 export const STORAGE_SCHEMA_VERSION = migrations.length;

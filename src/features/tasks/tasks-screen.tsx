@@ -34,7 +34,7 @@ import {
 } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
 import type { SavedTask } from '@/services/caldav/tasks';
-import { readTaskReminder, removeTaskReminder } from '@/services/notifications/task-reminders';
+import { moveTaskWithReminder, removeTaskReminder } from '@/services/notifications/task-reminders';
 import { readCache } from '@/services/storage/read-cache';
 import { CalDAVError } from '@/services/caldav/http';
 import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
@@ -459,18 +459,29 @@ export function TasksScreen({
         setNotice({ kind: 'error', text: 'Sync this task’s saved change before moving it.' });
         return 'write-skipped';
       }
-      if (
-        Platform.OS === 'ios' &&
-        (await readTaskReminder({
-          serverUrl: session.serverUrl,
-          loginName: session.loginName,
-          taskUrl: task.url,
-        }))
-      ) {
-        setNotice({ kind: 'error', text: 'Remove this iPhone’s reminder before moving the task.' });
-        return 'write-skipped';
+      if (Platform.OS === 'ios') {
+        const bound = await moveTaskWithReminder(
+          {
+            serverUrl: session.serverUrl,
+            loginName: session.loginName,
+            taskUrl: task.url,
+            listUrl: calendar.url,
+          },
+          destination.url,
+          (prepare) =>
+            moveTask(session, calendar, destination, task, options, (url, current) =>
+              prepare(url, current.resource.serialize()),
+            ),
+        );
+        if (!bound) {
+          Alert.alert(
+            'Task moved',
+            'Your reminder is still scheduled. Its new list association will be checked when both lists refresh.',
+          );
+        }
+      } else {
+        await moveTask(session, calendar, destination, task, options);
       }
-      await moveTask(session, calendar, destination, task, options);
     });
   }
 

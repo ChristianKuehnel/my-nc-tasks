@@ -5,7 +5,7 @@ import { subscribeAutomaticTaskSync } from '@/features/tasks/use-automatic-task-
 import * as service from '@/services/caldav';
 import { editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
 import {
-  readTaskReminder,
+  moveTaskWithReminder,
   reconcileTaskReminders,
   removeTaskReminder,
   saveTaskReminder,
@@ -30,6 +30,7 @@ jest.mock('@/features/tasks/use-automatic-task-sync', () => ({
 }));
 jest.mock('@/services/notifications/task-reminders', () => ({
   readTaskReminder: jest.fn(),
+  moveTaskWithReminder: jest.fn(),
   reconcileTaskReminders: jest.fn(),
   removeTaskReminder: jest.fn(),
   saveTaskReminder: jest.fn(),
@@ -315,6 +316,10 @@ it('reconciles from the complete server list and uses the prior snapshot for mis
     {
       activeTaskUrls: [active.url],
       inactiveTaskUrls: [completed.url, missing.url],
+      currentTasks: [
+        { url: completed.url, active: false, payload: expect.any(Function) },
+        { url: active.url, active: true, payload: expect.any(Function) },
+      ],
       startedAt: expect.any(Number),
       signal: expect.anything(),
     },
@@ -531,13 +536,9 @@ it('adds a subtask directly from the parent editor and refreshes the list on ret
   expect(onBack).toHaveBeenCalled();
 });
 
-it.each([
-  { recurring: false, hasReminder: false },
-  { recurring: false, hasReminder: true },
-  { recurring: true, hasReminder: false },
-])(
-  'moves after confirmation (recurring: $recurring, reminder: $hasReminder)',
-  async ({ recurring, hasReminder }) => {
+it.each([false, true])(
+  'moves after confirmation and preserves the local reminder association (recurring: %s)',
+  async (recurring) => {
     jest.replaceProperty(Platform, 'OS', 'ios');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const destination = {
@@ -567,7 +568,10 @@ it.each([
       davRootUrl: `${session.serverUrl}/dav/`,
       capabilities: { sharing: true },
     });
-    jest.mocked(readTaskReminder).mockResolvedValue(hasReminder ? new Date('2027-01-01') : null);
+    jest.mocked(moveTaskWithReminder).mockImplementation(async (_, __, move) => {
+      await move(async () => {});
+      return true;
+    });
     const onBack = jest.fn();
     const onEditorRefresh = jest.fn();
     const selected = recurring
@@ -605,25 +609,12 @@ it.each([
     expect(service.moveTask).not.toHaveBeenCalled();
     const confirm = alert.mock.calls[0][2]?.find(({ text }) => text === 'Move');
     await act(async () => confirm?.onPress?.());
-    expect(readTaskReminder).toHaveBeenCalledWith(reminderKey);
+    expect(moveTaskWithReminder).toHaveBeenCalledWith(
+      { ...reminderKey, listUrl: calendar.url },
+      destination.url,
+      expect.any(Function),
+    );
     expect(removeTaskReminder).not.toHaveBeenCalled();
-    if (hasReminder) {
-      expect(
-        await screen.findByText('Remove this iPhone’s reminder before moving the task.'),
-      ).toBeOnTheScreen();
-      expect(service.moveTask).not.toHaveBeenCalled();
-      expect(onEditorRefresh).not.toHaveBeenCalled();
-      expect(onBack).not.toHaveBeenCalled();
-      expect(screen.getByLabelText('Title')).toBeOnTheScreen();
-      await fireEvent.press(screen.getByRole('button', { name: 'Remind me' }));
-      await fireEvent.press(await screen.findByRole('button', { name: 'Remove reminder' }));
-      expect(removeTaskReminder).toHaveBeenCalledWith(reminderKey);
-
-      jest.mocked(readTaskReminder).mockResolvedValue(null);
-      await fireEvent.press(screen.getByRole('button', { name: 'Destination' }));
-      const retry = alert.mock.calls[1][2]?.find(({ text }) => text === 'Move');
-      await act(async () => retry?.onPress?.());
-    }
     expect(service.moveTask).toHaveBeenCalledTimes(1);
     expect(service.moveTask).toHaveBeenCalledWith(
       session,
@@ -631,6 +622,7 @@ it.each([
       destination,
       selected,
       undefined,
+      expect.any(Function),
     );
     expect(onEditorRefresh).toHaveBeenCalledTimes(1);
     expect(onBack).toHaveBeenCalledTimes(1);

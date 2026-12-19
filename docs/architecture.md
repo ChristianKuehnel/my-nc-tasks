@@ -372,13 +372,17 @@ Cross-list moves use one same-server WebDAV `MOVE`, with `If-Match` and
 `Overwrite: F`; there is no copy/delete fallback. The online task editor
 offers **Move to another list** when its fields are saved and the task
 has no queued changes. It discovers other readable, writable task lists
-and requires confirmation before moving. A task with a pending local
-iPhone reminder cannot move until the reminder is removed because it is
-keyed to the original task URL. Moves accept an entire task resource,
+and requires confirmation before moving. A pending iPhone reminder keeps
+its original native notification request, title and scheduled instant.
+The app records its intended destination locally before sending MOVE and
+changes the task association after confirmation. If the result is
+uncertain, complete list snapshots can recover the association after
+checking that the source is absent and the destination has the same task
+body. Until then, list refresh does not cancel the original timer. Moves accept an entire task resource,
 including recurring series with exceptions, with no outgoing links on
 any occurrence or incoming links visible in the source list. They never
 rewrite a recurrence or move a single occurrence. Moves of
-entire subtrees, cross-list link discovery, and reminder migration are out of
+entire subtrees and cross-list link discovery are out of
 scope. Destination UID collisions are checked before the move; the
 server is authoritative for concurrent writes and permissions.
 
@@ -553,7 +557,9 @@ The iOS task editor schedules an explicit, one-time local notification
 independently of the task's due date or CalDAV alarms. iOS stores the
 pending notification and replaces it when the same account/task reminder
 is rescheduled. The editor reads pending requests from iOS when opened.
-The identifier hashes the account and task URL. The notification heading
+The identifier originally hashes the account and task URL. When a task
+moves, a local SQLite binding tracks the new hashed task and list without
+replacing or duplicating the notification. The notification heading
 uses the task title at the time the reminder is saved, or **Untitled task**
 if it is missing or blank. No credentials are included. iOS notification
 settings control lock-screen visibility. Pending notifications keep their

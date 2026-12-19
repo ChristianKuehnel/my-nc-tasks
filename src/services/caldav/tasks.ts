@@ -529,6 +529,7 @@ export async function moveTask(
   destination: CalDAVCalendar,
   task: DavTask,
   deps: MutationDeps = {},
+  beforeMove?: (destinationUrl: string, current: DavTask) => Promise<void>,
 ): Promise<string> {
   requireAccess(destination, true);
   requireAccess(destination);
@@ -567,6 +568,7 @@ export async function moveTask(
     throw new CalDAVError('conflict', 'The destination already has a task with this UID.');
   }
   const newUrl = taskUrl(destination, `./${new URL(current.url).pathname.split('/').pop()}`);
+  await beforeMove?.(newUrl, current);
   const { status } = await webdavRequest({
     ...deps,
     credentials,

@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import * as notifications from 'expo-notifications';
 import { createTaskReminders } from '@/services/notifications/task-reminders';
+import { CalDAVError } from '@/services/caldav/http';
+import type {
+  ReminderBinding,
+  ReminderBindings,
+} from '@/services/notifications/task-reminder-bindings';
 
 jest.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
@@ -19,6 +24,19 @@ jest.mock('expo-notifications', () => ({
 
 import { digestStringAsync } from 'expo-crypto';
 
+const rows = new Map<string, ReminderBinding>();
+const bindings: ReminderBindings = {
+  async list() {
+    return [...rows.values()].map((row) => JSON.parse(JSON.stringify(row)) as ReminderBinding);
+  },
+  async put(binding) {
+    rows.set(binding.notificationId, JSON.parse(JSON.stringify(binding)) as ReminderBinding);
+  },
+  async remove(id) {
+    rows.delete(id);
+  },
+};
+
 const {
   clearListTaskReminders,
   clearPendingTaskReminders,
@@ -26,8 +44,9 @@ const {
   readTaskReminder,
   reconcileTaskReminders,
   removeTaskReminder,
+  moveTaskWithReminder,
   saveTaskReminder,
-} = createTaskReminders(async () => notifications);
+} = createTaskReminders(async () => notifications, bindings);
 
 const key = {
   serverUrl: 'https://example.test',
@@ -47,11 +66,106 @@ type Request = Parameters<typeof notifications.scheduleNotificationAsync>[0];
 
 beforeEach(() => {
   jest.resetAllMocks();
+  rows.clear();
+  jest.mocked(notifications.getAllScheduledNotificationsAsync).mockResolvedValue([]);
   jest
     .mocked(digestStringAsync)
     .mockImplementation(async (_, value) => createHash('sha256').update(value).digest('hex'));
 });
 
+it.each(['confirmed', 'rejected', 'response lost', 'binding write failed'] as const)(
+  'keeps one original timer through a task move when %s',
+  async (outcome) => {
+    const pending = new Map<string, notifications.NotificationRequest>();
+    jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(allowed);
+    jest.mocked(notifications.scheduleNotificationAsync).mockImplementation(async (request) => {
+      pending.set(request.identifier!, pendingRequest(request.identifier!, request.content.data));
+      return request.identifier!;
+    });
+    jest
+      .mocked(notifications.getAllScheduledNotificationsAsync)
+      .mockImplementation(async () => [...pending.values()]);
+    jest.mocked(notifications.cancelScheduledNotificationAsync).mockImplementation(async (id) => {
+      pending.delete(id);
+    });
+    const at = new Date(Date.now() + 120_000);
+    await saveTaskReminder(key, at, 'Water the plants');
+    const original = [...pending.values()][0];
+    const destination = {
+      ...key,
+      listUrl: 'https://example.test/other/',
+      taskUrl: 'https://example.test/other/task.ics',
+    };
+    const payload = 'original task body';
+    const move = moveTaskWithReminder(key, destination.listUrl, async (prepare) => {
+      await prepare(destination.taskUrl, payload);
+      expect(rows.size).toBe(1);
+      if (outcome === 'rejected') throw new CalDAVError('conflict', 'Stale', 412);
+      if (outcome === 'response lost') throw new CalDAVError('network', 'No response');
+      if (outcome === 'binding write failed') {
+        jest.spyOn(bindings, 'put').mockRejectedValueOnce(new Error('Storage unavailable'));
+      }
+      return destination.taskUrl;
+    });
+    if (outcome === 'rejected' || outcome === 'response lost') {
+      await expect(move).rejects.toBeInstanceOf(CalDAVError);
+    } else {
+      await expect(move).resolves.toBe(outcome === 'confirmed');
+    }
+
+    // A fresh instance models a restart before the next list refresh.
+    const restarted = createTaskReminders(async () => notifications, bindings);
+    if (outcome === 'rejected') {
+      expect(rows.size).toBe(0);
+      expect(await restarted.readTaskReminder(key)).toEqual(at);
+      expect(await restarted.readTaskReminder(destination)).toBeNull();
+    } else {
+      const startedAt = Date.now() + 100;
+      if (outcome !== 'confirmed') {
+        expect(await restarted.readTaskReminder(destination)).toBeNull();
+        await restarted.reconcileTaskReminders(key, {
+          startedAt,
+          activeTaskUrls: [],
+          inactiveTaskUrls: [key.taskUrl],
+          currentTasks: [],
+        });
+        expect(await restarted.readTaskReminder(key)).toEqual(at);
+        // A different resource at the destination does not recover the move.
+        await restarted.reconcileTaskReminders(destination, {
+          startedAt,
+          activeTaskUrls: [destination.taskUrl],
+          inactiveTaskUrls: [],
+          currentTasks: [
+            { url: destination.taskUrl, active: true, payload: () => 'different task' },
+          ],
+        });
+        expect(await restarted.readTaskReminder(destination)).toBeNull();
+      }
+      await restarted.reconcileTaskReminders(destination, {
+        startedAt,
+        activeTaskUrls: [destination.taskUrl],
+        inactiveTaskUrls: [],
+        currentTasks: [{ url: destination.taskUrl, active: true, payload: () => payload }],
+      });
+      await restarted.reconcileTaskReminders(key, {
+        startedAt,
+        activeTaskUrls: [],
+        inactiveTaskUrls: [key.taskUrl],
+        currentTasks: [],
+      });
+      expect(await restarted.readTaskReminder(key)).toBeNull();
+      expect(await restarted.readTaskReminder(destination)).toEqual(at);
+    }
+    expect([...pending.values()]).toEqual([original]);
+    expect(notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+    expect(notifications.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
+    await restarted.removeTaskReminder(outcome === 'rejected' ? key : destination);
+    expect(notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith(
+      original.identifier,
+    );
+    jest.restoreAllMocks();
+  },
+);
 it('reuses the identifier to replace a reminder, reads it back and cancels it', async () => {
   const pending = new Map<string, Request>();
   jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(allowed);

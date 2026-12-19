@@ -32,6 +32,27 @@ it('initializes the schema and can reopen it without losing rows', async () => {
   expect(sqlite.prepare('SELECT id FROM accounts').get()).toEqual({ id: 1 });
 });
 
+it('adds reminder bindings to an existing database without replacing queued operations', async () => {
+  await migrateStorage(db);
+  sqlite.exec(`
+    DROP TABLE task_reminder_bindings;
+    PRAGMA user_version = 3;
+    INSERT INTO accounts VALUES (1, 'https://example.test', 'person');
+    INSERT INTO pending_operations (account_id, list_url, task_url, kind, enqueued_at)
+    VALUES (1, '/list/', '/list/item.ics', 'task-delete', 0);
+  `);
+  await migrateStorage(db);
+  sqlite
+    .prepare('INSERT INTO task_reminder_bindings VALUES (?, ?)')
+    .run('native-id', '{"move":true}');
+  expect(sqlite.prepare('SELECT payload FROM task_reminder_bindings').get()).toEqual({
+    payload: '{"move":true}',
+  });
+  expect(sqlite.prepare('SELECT kind FROM pending_operations').get()).toEqual({
+    kind: 'task-delete',
+  });
+});
+
 it('isolates identical URLs by account and keeps pending changes when cached rows disappear', async () => {
   await migrateStorage(db);
   sqlite.exec(`
