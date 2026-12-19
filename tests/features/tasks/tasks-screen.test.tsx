@@ -503,8 +503,14 @@ it('edits changed fields only and requires a refresh after a conflict', async ()
       onEditorRefresh={onEditorRefresh}
     />,
   );
+  const saveButton = await screen.findByRole('button', { name: 'Save task' });
+  expect(saveButton).toBeDisabled();
+  expect(screen.queryByText('Save task')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Close task' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Refresh tasks' })).toBeNull();
   await fireEvent.changeText(screen.getByLabelText('Notes'), 'One carton');
-  await fireEvent.press(screen.getByRole('button', { name: 'Save task' }));
+  expect(saveButton).toBeEnabled();
+  await fireEvent.press(saveButton);
   expect(service.updateTask).toHaveBeenCalledWith(
     session,
     calendar,
@@ -514,7 +520,7 @@ it('edits changed fields only and requires a refresh after a conflict', async ()
   );
   expect(await screen.findByRole('alert')).toHaveTextContent('Refresh and try again.');
   expect(screen.queryByRole('button', { name: 'Save task' })).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Refresh tasks' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to tasks' }));
   expect(onEditorRefresh).toHaveBeenCalledTimes(1);
   expect(onBack).toHaveBeenCalledTimes(1);
   expect(service.updateTask).toHaveBeenCalledTimes(1);

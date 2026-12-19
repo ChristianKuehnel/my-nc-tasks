@@ -132,7 +132,9 @@ In Expo Go on a dedicated test account, open a disposable task list.
 Use the circular-arrow icon beside the list title to refresh its tasks.
 
 1. Quickly add a task, open it, edit the title, notes, priority, and due
-   date, and confirm the values match Nextcloud Tasks after refreshing.
+   date. Tap the checkmark beside the editor title to save, then confirm
+   the values match Nextcloud Tasks after refreshing. In a read-only task
+   the editor header only offers the back chevron.
 2. Tap the circle to complete the task. Verify that the circle is checked
    and the task moves below the **Completed** separator with its title
    struck through when shown. Completed tasks start hidden. Tap the

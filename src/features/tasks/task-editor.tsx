@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import {
   readTaskRecurrence,
@@ -10,6 +10,7 @@ import {
   type TaskTime,
 } from '@/services/caldav';
 import { TaskButton, TaskField } from './task-controls';
+import { TaskIconButton } from './task-icon-button';
 import { TaskTimeField } from './task-time-field';
 
 function sameTime(a: TaskTime | null, b: TaskTime | null): boolean {
@@ -78,9 +79,20 @@ export function TaskEditor({
 
   return (
     <View style={{ gap: 12 }}>
-      <Text accessibilityRole="header" style={{ color: colors.text, fontSize: 24 }}>
-        {editable ? 'Edit task' : entry.summary || 'Untitled task'}
-      </Text>
+      <View style={styles.header}>
+        <TaskIconButton icon="back" label="Back to tasks" disabled={busy} onPress={onClose} />
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>
+          {editable ? 'Edit task' : entry.summary || 'Untitled task'}
+        </Text>
+        {editable && (
+          <TaskIconButton
+            icon="confirm"
+            label="Save task"
+            disabled={busy || !summary.trim() || !dirty}
+            onPress={() => onSave(change)}
+          />
+        )}
+      </View>
       {editable ? (
         <>
           <TaskField label="Title" value={summary} onChangeText={setSummary} />
@@ -95,11 +107,6 @@ export function TaskEditor({
           <Text style={{ color: colors.muted }}>
             When both are set, use the same date or time type and choose Due after Start.
           </Text>
-          <TaskButton
-            label="Save task"
-            disabled={busy || !summary.trim() || !dirty}
-            onPress={() => onSave(change)}
-          />
         </>
       ) : (
         <>
@@ -192,7 +199,11 @@ export function TaskEditor({
         </View>
       )}
       {reminder}
-      <TaskButton label="Close task" disabled={busy} onPress={onClose} />
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { flex: 1, fontSize: 24, fontWeight: '600' },
+});
