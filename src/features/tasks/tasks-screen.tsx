@@ -991,8 +991,9 @@ export function TasksScreen({
               movePicker={
                 eligible &&
                 onlineEdit &&
-                supportsParentLink(selected) &&
-                taskEntry(selected).relationships.length === 0 && (
+                selected.resource.occurrences.every(
+                  ({ relationships }) => relationships.length === 0,
+                ) && (
                   <TaskMovePicker
                     busy={busy}
                     load={loadMoveDestinations}

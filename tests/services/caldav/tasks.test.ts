@@ -160,6 +160,46 @@ describe('task hierarchy and moves', () => {
     );
   });
 
+  it.each([false, true])(
+    'moves the entire recurring resource unless an exception has links (%s)',
+    async (linked) => {
+      const recurring = source
+        .replace(
+          'UID:task\r\n',
+          'UID:task\r\nDTSTART:20261125T103000Z\r\nRRULE:FREQ=DAILY;COUNT=4\r\n',
+        )
+        .replace(
+          'END:VCALENDAR\r\n',
+          `BEGIN:VTODO\r\nUID:task\r\nRECURRENCE-ID:20261126T103000Z\r\nSUMMARY:Exception\r\n${linked ? 'RELATED-TO:another\r\n' : ''}END:VTODO\r\nEND:VCALENDAR\r\n`,
+        );
+      const series = { ...task, resource: parseVTodoResource(recurring) };
+      const fetchImpl = snapshot(recurring)
+        .mockResolvedValueOnce(multistatus())
+        .mockResolvedValueOnce(new Response(null, { status: 201 }));
+      const moved = moveTask(credentials, calendar, destination, series, { fetchImpl });
+      if (linked) {
+        await expect(moved).rejects.toMatchObject({ code: 'bad_request' });
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+      } else {
+        const newUrl = `${destination.url}task.ics`;
+        await expect(moved).resolves.toBe(newUrl);
+        expect(fetchImpl).toHaveBeenNthCalledWith(
+          3,
+          url,
+          expect.objectContaining({
+            method: 'MOVE',
+            body: undefined,
+            headers: expect.objectContaining({
+              Destination: newUrl,
+              Overwrite: 'F',
+              'If-Match': task.etag,
+            }),
+          }),
+        );
+      }
+    },
+  );
+
   it('does not strand subtasks or overwrite a duplicate UID', async () => {
     const linkedChild = parent.replace('STATUS:NEEDS-ACTION', 'RELATED-TO:task');
     const fetchImpl = snapshot(source, linkedChild);

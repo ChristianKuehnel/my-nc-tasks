@@ -531,9 +531,13 @@ it('adds a subtask directly from the parent editor and refreshes the list on ret
   expect(onBack).toHaveBeenCalled();
 });
 
-it.each([false, true])(
-  'moves only after confirmation and lets the user retry after removing a reminder (%s)',
-  async (hasReminder) => {
+it.each([
+  { recurring: false, hasReminder: false },
+  { recurring: false, hasReminder: true },
+  { recurring: true, hasReminder: false },
+])(
+  'moves after confirmation (recurring: $recurring, reminder: $hasReminder)',
+  async ({ recurring, hasReminder }) => {
     jest.replaceProperty(Platform, 'OS', 'ios');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const destination = {
@@ -566,18 +570,33 @@ it.each([false, true])(
     jest.mocked(readTaskReminder).mockResolvedValue(hasReminder ? new Date('2027-01-01') : null);
     const onBack = jest.fn();
     const onEditorRefresh = jest.fn();
+    const selected = recurring
+      ? {
+          ...item,
+          resource: parseVTodoResource(
+            item.resource
+              .serialize()
+              .replace(
+                'UID:item\r\n',
+                'UID:item\r\nDTSTART:20270101T120000Z\r\nRRULE:FREQ=DAILY;COUNT=4\r\n',
+              ),
+          ),
+        }
+      : item;
     await render(
       <TasksScreen
         session={session}
         calendar={calendar}
-        task={item}
+        task={selected}
         onBack={onBack}
         onEditorRefresh={onEditorRefresh}
       />,
     );
-    await fireEvent.changeText(screen.getByLabelText('Title'), 'Unsaved change');
-    expect(screen.queryByRole('button', { name: 'Move to another list' })).toBeNull();
-    await fireEvent.changeText(screen.getByLabelText('Title'), 'Buy milk');
+    if (!recurring) {
+      await fireEvent.changeText(screen.getByLabelText('Title'), 'Unsaved change');
+      expect(screen.queryByRole('button', { name: 'Move to another list' })).toBeNull();
+      await fireEvent.changeText(screen.getByLabelText('Title'), 'Buy milk');
+    }
     await fireEvent.press(await screen.findByRole('button', { name: 'Move to another list' }));
     expect(screen.queryByRole('button', { name: calendar.displayName })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Read only' })).toBeNull();
@@ -606,7 +625,13 @@ it.each([false, true])(
       await act(async () => retry?.onPress?.());
     }
     expect(service.moveTask).toHaveBeenCalledTimes(1);
-    expect(service.moveTask).toHaveBeenCalledWith(session, calendar, destination, item, undefined);
+    expect(service.moveTask).toHaveBeenCalledWith(
+      session,
+      calendar,
+      destination,
+      selected,
+      undefined,
+    );
     expect(onEditorRefresh).toHaveBeenCalledTimes(1);
     expect(onBack).toHaveBeenCalledTimes(1);
   },

@@ -117,10 +117,10 @@ export function TaskEditor({
               {!writable
                 ? 'Read-only task'
                 : recurrence.kind === 'unsupported'
-                  ? 'Advanced recurrence · read-only'
+                  ? 'Advanced recurrence · fields and repeat rule are read-only'
                   : offline
                     ? 'Recurring task · read-only offline'
-                    : 'Recurring task · only its repeat rule can be edited'}
+                    : 'Recurring task · task fields are read-only'}
             </Text>
           )}
           {!!entry.notes && <Text style={{ color: colors.text }}>{entry.notes}</Text>}
