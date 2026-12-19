@@ -281,6 +281,7 @@ release authorization.
   - **Indent/outdent shortcuts (#102):** swipe right or use the row menu. Drag-and-drop and cross-list subtree moves are follow-ups.
 - **PR 2.5 — Recurrence:** edit recurrence where safely supported; preserve unsupported rules, avoid corrupting existing series.
 - **PR 2.6 — Reminders-inspired list/task UI:** accessible navigation, quick add, editor, completion/swipe actions, light/dark themes; do not copy Apple assets.
+  - **Compact editor header (#143):** group the back chevron and save checkmark by the editor title; keep list refresh on the list screen.
 - **PR 2.7 — Smart views and sorting:** Today, Scheduled, All, Important; these are derived local filters, not new Nextcloud calendars.
 
 **Acceptance:** Basic and advanced operations round-trip safely with Nextcloud Tasks, including nontrivial recurrence and subtask fixtures; usable on iPhone via Expo Go.

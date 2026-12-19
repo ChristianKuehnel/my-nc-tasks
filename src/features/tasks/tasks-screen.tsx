@@ -342,6 +342,7 @@ export function TasksScreen({
 
   const back = () => {
     if (pending.current) return;
+    if (selected && stale) onEditorRefresh?.();
     onBack();
   };
 
@@ -723,27 +724,36 @@ export function TasksScreen({
           contentContainerStyle={{ padding: 20, gap: 12 }}
           keyboardShouldPersistTaps="handled"
         >
-          <TaskIconButton
-            icon="back"
-            label={selected ? 'Back to tasks' : 'Back to lists'}
-            disabled={busy && !stale}
-            onPress={back}
-          />
-          <View style={headerStyles.row}>
-            <Text accessibilityRole="header" style={[headerStyles.title, { color: colors.text }]}>
-              {calendar.displayName}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Refresh tasks"
-              accessibilityState={{ disabled: busy }}
-              disabled={busy}
-              onPress={() => void run()}
-              style={headerStyles.refresh}
-            >
-              <Text style={{ color: busy ? colors.muted : colors.action, fontSize: 24 }}>↻</Text>
-            </Pressable>
-          </View>
+          {!selected && (
+            <>
+              <TaskIconButton
+                icon="back"
+                label="Back to lists"
+                disabled={busy && !stale}
+                onPress={back}
+              />
+              <View style={headerStyles.row}>
+                <Text
+                  accessibilityRole="header"
+                  style={[headerStyles.title, { color: colors.text }]}
+                >
+                  {calendar.displayName}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh tasks"
+                  accessibilityState={{ disabled: busy }}
+                  disabled={busy}
+                  onPress={() => void run()}
+                  style={headerStyles.refresh}
+                >
+                  <Text style={{ color: busy ? colors.muted : colors.action, fontSize: 24 }}>
+                    ↻
+                  </Text>
+                </Pressable>
+              </View>
+            </>
+          )}
           {!knownWritable && <Text style={{ color: colors.muted }}>Read-only list</Text>}
           {!selected && stale && tasks !== null && notice?.kind !== 'warning' && (
             <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
