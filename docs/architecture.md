@@ -369,10 +369,15 @@ their section. A nested task can show both **Indent** and **Outdent**.
 as the picker and keep descendants attached to the moved task.
 
 Cross-list moves use one same-server WebDAV `MOVE`, with `If-Match` and
-`Overwrite: F`; there is no copy/delete fallback. Moves currently accept
+`Overwrite: F`; there is no copy/delete fallback. The online task editor
+offers **Move to another list** when its fields are saved and the task
+has no queued changes. It discovers other readable, writable task lists
+and requires confirmation before moving. A task with a pending local
+iPhone reminder cannot move until the reminder is removed because it is
+keyed to the original task URL. Moves accept
 only non-recurring tasks with no outgoing links or incoming links visible
 in the source list. This avoids splitting known relationships. Moves of
-entire subtrees, cross-list link discovery, and the move UI are out of
+entire subtrees, cross-list link discovery, and reminder migration are out of
 scope. Destination UID collisions are checked before the move; the
 server is authoritative for concurrent writes and permissions.
 

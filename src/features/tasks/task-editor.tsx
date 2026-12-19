@@ -33,6 +33,7 @@ export function TaskEditor({
   onSave,
   onRepeat,
   parentPicker,
+  movePicker,
   reminder,
   onAddSubtask,
 }: {
@@ -45,6 +46,7 @@ export function TaskEditor({
   onSave: (change: TaskMetadataChange) => void;
   onRepeat: (rule: SimpleTaskRecurrence | null) => void;
   parentPicker?: ReactNode;
+  movePicker?: ReactNode;
   reminder?: ReactNode;
   onAddSubtask?: (title: string) => void;
 }) {
@@ -170,6 +172,7 @@ export function TaskEditor({
           </>
         )}
       {!dirty && parentPicker}
+      {!dirty && movePicker}
       {!dirty && onAddSubtask && (
         <View style={{ gap: 8 }}>
           <Text accessibilityRole="header" style={{ color: colors.text, fontWeight: '600' }}>

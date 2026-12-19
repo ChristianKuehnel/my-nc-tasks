@@ -182,6 +182,13 @@ With two subtasks under one parent (#104), swipe right on the second
 subtask. Both **Indent** and **Outdent** should appear. Tap **Indent**:
 it should become a child of the first subtask.
 
+For cross-list moves (#159), open a disposable non-recurring task with no
+links in an owned writable list while online. In its editor tap
+**Move to another list**, choose a different writable list, and confirm.
+The source should refresh without the task; the destination should
+contain it once with its original fields. Try the same with a pending
+iPhone reminder and verify the move is blocked and the reminder remains.
+
 ### Phase 2.7: smart views on iPhone
 
 From **Task lists**, open Today, Scheduled, All, and Important. Using two

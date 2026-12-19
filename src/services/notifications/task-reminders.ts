@@ -68,6 +68,7 @@ export function createTaskReminders(
   }
 
   async function readTaskReminder(key: ReminderKey): Promise<Date | null> {
+    await pendingScheduleChange;
     const notifications = await load();
     const id = await identifier(key);
     const pending = await notifications.getAllScheduledNotificationsAsync();

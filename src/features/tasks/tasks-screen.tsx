@@ -21,6 +21,7 @@ import {
   deleteTask,
   discoverCalendars,
   listTasks,
+  moveTask,
   readTaskRecurrence,
   setTaskParent,
   updateTask,
@@ -33,7 +34,7 @@ import {
 } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
 import type { SavedTask } from '@/services/caldav/tasks';
-import { removeTaskReminder } from '@/services/notifications/task-reminders';
+import { readTaskReminder, removeTaskReminder } from '@/services/notifications/task-reminders';
 import { readCache } from '@/services/storage/read-cache';
 import { CalDAVError } from '@/services/caldav/http';
 import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
@@ -48,6 +49,7 @@ import { subscribeAutomaticTaskSync } from './use-automatic-task-sync';
 import { rowHierarchyActions, supportsParentLink, taskHierarchy } from './task-hierarchy';
 import { taskEntry } from './smart-views';
 import { TaskParentPicker } from './task-parent-picker';
+import { TaskMovePicker } from './task-move-picker';
 
 function TaskRow({
   name,
@@ -433,6 +435,40 @@ export function TasksScreen({
     !selectedEdit &&
     !!selectedRevision &&
     (onlineEdit || (selected?.etag === null && knownWritable));
+
+  async function loadMoveDestinations() {
+    const { calendars } = await discoverCalendars(session, options);
+    const origin = new URL(calendar.url).origin;
+    return calendars.filter(
+      (candidate) =>
+        candidate.url !== calendar.url &&
+        new URL(candidate.url).origin === origin &&
+        candidate.isTaskList &&
+        candidate.canRead &&
+        candidate.canWrite,
+    );
+  }
+
+  function moveSelectedTask(task: DavTask, destination: CalDAVCalendar) {
+    void run(async () => {
+      const currentEdits = await taskEditQueue.list(session);
+      if (currentEdits.some(({ taskUrl }) => taskUrl === task.url)) {
+        setEdits(currentEdits);
+        throw new Error('Sync this task’s saved change before moving it.');
+      }
+      if (
+        Platform.OS === 'ios' &&
+        (await readTaskReminder({
+          serverUrl: session.serverUrl,
+          loginName: session.loginName,
+          taskUrl: task.url,
+        }))
+      ) {
+        throw new Error('Remove this iPhone’s reminder before moving the task.');
+      }
+      await moveTask(session, calendar, destination, task, options);
+    });
+  }
 
   async function saveEdit(change: TaskMetadataChange) {
     if (!selected || !selectedRevision || !eligible) return;
@@ -945,6 +981,18 @@ export function TasksScreen({
                     onSelect={(uid) =>
                       void run(() => setTaskParent(session, calendar, selected, uid, options))
                     }
+                  />
+                )
+              }
+              movePicker={
+                eligible &&
+                onlineEdit &&
+                supportsParentLink(selected) &&
+                taskEntry(selected).relationships.length === 0 && (
+                  <TaskMovePicker
+                    busy={busy}
+                    load={loadMoveDestinations}
+                    onMove={(destination) => moveSelectedTask(selected, destination)}
                   />
                 )
               }
