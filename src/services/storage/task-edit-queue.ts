@@ -34,6 +34,7 @@ const FROM = `
                 ORDER BY p.id`;
 
 export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
+  const listeners = new Set<(account: Account) => void>();
   async function insert(
     account: Account,
     calendar: CalDAVCalendar,
@@ -74,9 +75,17 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
     if (result.changes !== 1) {
       throw new CalDAVError('conflict', 'This task already has a queued edit.');
     }
+    listeners.forEach((listener) => listener(account));
   }
 
   return {
+    subscribe(listener: (account: Account) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
     async enqueue(
       account: Account,
       calendar: CalDAVCalendar,
@@ -138,7 +147,7 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
     },
 
     async discardConflict(account: Account, id: number): Promise<void> {
-      await (
+      const result = await (
         await open()
       ).runAsync(
         `DELETE FROM pending_operations WHERE id = ? AND kind IN ${KINDS} AND conflicted = 1 AND account_id IN (
@@ -148,6 +157,7 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
         account.serverUrl,
         account.loginName,
       );
+      if (result.changes) listeners.forEach((listener) => listener(account));
     },
 
     async acknowledge(account: Account, id: number): Promise<void> {

@@ -17,6 +17,7 @@ const mockUseAuth = jest.fn();
 jest.mock('@/features/auth/use-auth', () => ({
   useAuth: () => mockUseAuth(),
 }));
+jest.mock('@/features/tasks/use-automatic-task-sync', () => ({ useAutomaticTaskSync: jest.fn() }));
 
 import RootScreen from '@/app/index';
 import type { UseAuthResult } from '@/features/auth/use-auth';

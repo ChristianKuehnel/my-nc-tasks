@@ -40,6 +40,7 @@ import { TaskEditor } from './task-editor';
 import { TaskReminder } from './task-reminder';
 import { PendingTaskEdits, readPendingTaskEntry } from './pending-task-edits';
 import { reconcileListReminders } from './reconcile-list-reminders';
+import { subscribeAutomaticTaskSync } from './use-automatic-task-sync';
 import { rowHierarchyActions, supportsParentLink, taskHierarchy } from './task-hierarchy';
 import { taskEntry } from './smart-views';
 import { TaskParentPicker } from './task-parent-picker';
@@ -239,7 +240,10 @@ export function TasksScreen({
   const [stale, setStale] = useState(!selected);
   const [edits, setEdits] = useState<QueuedTaskEdit[] | null>(null);
   const [queueNotice, setQueueNotice] = useState<TaskNotice | null>(null);
+  const [queueRevision, setQueueRevision] = useState(0);
+  const [listRevision, setListRevision] = useState(0);
   const pending = useRef(false);
+  const autoUpdate = useRef<boolean | null>(null);
   const accept = useCallback(
     (
       items: DavTask[],
@@ -272,7 +276,28 @@ export function TasksScreen({
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [session, queueRevision]);
+
+  const applyAutoUpdate = useCallback(() => {
+    const refresh = autoUpdate.current;
+    if (pending.current || refresh === null) return;
+    autoUpdate.current = null;
+    setQueueNotice(null);
+    setQueueRevision((revision) => revision + 1);
+    if (refresh) {
+      setStale(true);
+      setBusy(true);
+      setListRevision((revision) => revision + 1);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selected) return;
+    return subscribeAutomaticTaskSync(session, (result) => {
+      autoUpdate.current = autoUpdate.current === true || result.applied > 0;
+      applyAutoUpdate();
+    });
+  }, [session, selected, applyAutoUpdate]);
 
   useEffect(() => {
     if (selected) return;
@@ -289,7 +314,10 @@ export function TasksScreen({
         if (!active) return;
         const startedAt = Date.now();
         const items = await listTasks(session, calendar, options, snapshot);
-        if (active) accept(items, snapshot, startedAt, controller.signal);
+        if (active) {
+          accept(items, snapshot, startedAt, controller.signal);
+          setNotice(null);
+        }
       })
       .catch((err: unknown) => {
         if (active) {
@@ -304,7 +332,7 @@ export function TasksScreen({
       active = false;
       controller.abort();
     };
-  }, [accept, calendar, options, selected, session]);
+  }, [accept, calendar, listRevision, options, selected, session]);
 
   const back = () => {
     if (pending.current) return;
@@ -356,6 +384,7 @@ export function TasksScreen({
     } finally {
       pending.current = false;
       setBusy(false);
+      applyAutoUpdate();
     }
   }
 
@@ -488,6 +517,7 @@ export function TasksScreen({
     } finally {
       pending.current = false;
       setBusy(false);
+      applyAutoUpdate();
     }
   }
 

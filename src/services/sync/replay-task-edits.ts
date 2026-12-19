@@ -5,18 +5,18 @@ import { putPreparedTaskCreation, putPreparedTaskEdit } from '@/services/caldav/
 import type { CalDAVCredentials } from '@/services/caldav/types';
 import { taskEditQueue } from '@/services/storage/task-edit-queue';
 
-type ReplayResult =
+export type ReplayResult =
   | { status: 'complete'; applied: number }
   | { status: 'conflict' | 'failed'; applied: number; pendingId: number; error: unknown };
 
-/** Explicit replay only. Share one replayer across callers to prevent overlap. */
+/** Replay the same conditional writes for both manual and automatic sync. */
 export function createTaskEditReplayer(
   queue: Pick<typeof taskEditQueue, 'first' | 'acknowledge' | 'markConflict'>,
   deps: MutationDeps = {},
 ) {
   const running = new Set<string>();
 
-  return async (credentials: CalDAVCredentials): Promise<ReplayResult> => {
+  return async (credentials: CalDAVCredentials, signal?: AbortSignal): Promise<ReplayResult> => {
     const key = JSON.stringify([credentials.serverUrl, credentials.loginName]);
     if (running.has(key))
       throw new Error('Queued task replay is already running for this account.');
@@ -35,13 +35,21 @@ export function createTaskEditReplayer(
 
       let calendars: Awaited<ReturnType<typeof discoverCalendars>>['calendars'];
       try {
-        ({ calendars } = await discoverCalendars(credentials, deps));
+        ({ calendars } = await discoverCalendars(credentials, { ...deps, signal }));
       } catch (error) {
         return { status: 'failed', applied, pendingId: edit.id, error };
       }
       const byUrl = new Map(calendars.map((calendar) => [calendar.url, calendar]));
       while (edit) {
         if (edit.conflicted) return blocked(edit.id);
+        if (signal?.aborted) {
+          return {
+            status: 'failed',
+            applied,
+            pendingId: edit.id,
+            error: new CalDAVError('cancelled', 'Sync was interrupted.'),
+          };
+        }
         try {
           const calendar = byUrl.get(edit.listUrl);
           if (!calendar)
@@ -79,4 +87,14 @@ export function createTaskEditReplayer(
   };
 }
 
-export const replayTaskEdits = createTaskEditReplayer(taskEditQueue);
+const replay = createTaskEditReplayer(taskEditQueue);
+const inFlight = new Map<string, Promise<ReplayResult>>();
+
+export function replayTaskEdits(credentials: CalDAVCredentials, signal?: AbortSignal) {
+  const key = JSON.stringify([credentials.serverUrl, credentials.loginName]);
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+  const result = replay(credentials, signal).finally(() => inFlight.delete(key));
+  inFlight.set(key, result);
+  return result;
+}
