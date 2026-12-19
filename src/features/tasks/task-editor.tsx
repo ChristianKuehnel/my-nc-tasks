@@ -9,9 +9,10 @@ import {
   type TaskMetadataChange,
   type TaskTime,
 } from '@/services/caldav';
+import { editTaskRecurrence } from '@/services/caldav/vtodo';
 import { TaskButton, TaskField } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
-import { TaskTimeField } from './task-time-field';
+import { localDay, TaskTimeField } from './task-time-field';
 
 function sameTime(a: TaskTime | null, b: TaskTime | null): boolean {
   return (
@@ -22,6 +23,12 @@ function sameTime(a: TaskTime | null, b: TaskTime | null): boolean {
 }
 
 const frequencies = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'] as const;
+
+function defaultRepeatStart(due: TaskTime | null): TaskTime {
+  const day = localDay();
+  if (!due || due.kind === 'date') return { kind: 'date', value: day };
+  return { ...due, value: `${day}T00:00:00${due.kind === 'utc' ? 'Z' : ''}` };
+}
 
 export function TaskEditor({
   task,
@@ -44,7 +51,7 @@ export function TaskEditor({
   busy: boolean;
   onClose: () => void;
   onSave: (change: TaskMetadataChange) => void;
-  onRepeat: (rule: SimpleTaskRecurrence | null) => void;
+  onRepeat: (rule: SimpleTaskRecurrence | null, startIfMissing?: TaskTime) => void;
   parentPicker?: ReactNode;
   movePicker?: ReactNode;
   reminder?: ReactNode;
@@ -55,6 +62,7 @@ export function TaskEditor({
     task.resource.occurrences.find(({ recurrenceId }) => recurrenceId === null) ??
     task.resource.occurrences[0];
   const recurrence = readTaskRecurrence(task.resource.serialize());
+  const needsRepeatStart = recurrence.kind === 'none' && recurrence.needsStart;
   const editable = writable && (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
   const [summary, setSummary] = useState(entry.summary ?? '');
   const [notes, setNotes] = useState(entry.notes ?? '');
@@ -68,6 +76,8 @@ export function TaskEditor({
     recurrence.kind === 'simple' ? recurrence.rule.frequency : null,
   );
   const [showRepeat, setShowRepeat] = useState(false);
+  const [repeatStart, setRepeatStart] = useState<TaskTime | null>(null);
+  const [repeatError, setRepeatError] = useState<string | null>(null);
   const [showSubtask, setShowSubtask] = useState(false);
   const [subtaskTitle, setSubtaskTitle] = useState('');
   const change: TaskMetadataChange = {};
@@ -78,6 +88,19 @@ export function TaskEditor({
   if (!sameTime(start, entry.start)) change.start = start;
   if (!sameTime(due, entry.due)) change.due = due;
   const dirty = Object.keys(change).length > 0;
+
+  function saveRepeat() {
+    const rule = frequency ? { frequency, interval: Number(interval) } : null;
+    const newStart = needsRepeatStart && rule ? (repeatStart ?? undefined) : undefined;
+    try {
+      editTaskRecurrence(task.resource.serialize(), rule, newStart);
+    } catch (error) {
+      setRepeatError(error instanceof Error ? error.message : 'Could not save the repeat rule.');
+      return;
+    }
+    setRepeatError(null);
+    onRepeat(rule, newStart);
+  }
 
   return (
     <View style={{ gap: 12 }}>
@@ -131,46 +154,61 @@ export function TaskEditor({
           )}
         </>
       )}
-      {writable &&
-        !offline &&
-        !dirty &&
-        (recurrence.kind === 'simple' || recurrence.kind === 'none') && (
-          <>
-            <TaskButton
-              label={showRepeat ? 'Hide repeat options' : 'Repeat options'}
-              disabled={busy}
-              onPress={() => setShowRepeat(!showRepeat)}
-            />
-            {showRepeat && (
-              <>
-                <Text style={{ color: colors.text }}>Repeat: {frequency ?? 'None'}</Text>
-                {frequencies.map((value) => (
-                  <TaskButton
-                    key={value}
-                    label={value.toLowerCase()}
-                    disabled={busy}
-                    onPress={() => setFrequency(value)}
-                  />
-                ))}
-                <TaskButton
-                  label="Do not repeat"
-                  disabled={busy}
-                  onPress={() => setFrequency(null)}
+      {writable && !offline && (recurrence.kind === 'simple' || recurrence.kind === 'none') && (
+        <>
+          <TaskButton
+            label={showRepeat ? 'Hide repeat options' : 'Repeat options'}
+            disabled={busy || dirty}
+            onPress={() => {
+              if (!showRepeat && needsRepeatStart && !repeatStart) {
+                setRepeatStart(defaultRepeatStart(entry.due));
+              }
+              setRepeatError(null);
+              setShowRepeat(!showRepeat);
+            }}
+          />
+          {showRepeat && !dirty && (
+            <>
+              {needsRepeatStart && (
+                <TaskTimeField
+                  label="Repeat start"
+                  value={repeatStart}
+                  other={entry.due}
+                  busy={busy}
+                  onChange={setRepeatStart}
                 />
-                {frequency && (
-                  <TaskField label="Repeat interval" value={interval} onChangeText={setInterval} />
-                )}
+              )}
+              <Text style={{ color: colors.text }}>Repeat: {frequency ?? 'None'}</Text>
+              {frequencies.map((value) => (
                 <TaskButton
-                  label="Save repeat rule"
+                  key={value}
+                  label={value.toLowerCase()}
                   disabled={busy}
-                  onPress={() =>
-                    onRepeat(frequency ? { frequency, interval: Number(interval) } : null)
-                  }
+                  onPress={() => setFrequency(value)}
                 />
-              </>
-            )}
-          </>
-        )}
+              ))}
+              <TaskButton
+                label="Do not repeat"
+                disabled={busy}
+                onPress={() => setFrequency(null)}
+              />
+              {frequency && (
+                <TaskField label="Repeat interval" value={interval} onChangeText={setInterval} />
+              )}
+              {repeatError && (
+                <Text accessibilityRole="alert" style={{ color: colors.error }}>
+                  {repeatError}
+                </Text>
+              )}
+              <TaskButton
+                label="Save repeat rule"
+                disabled={busy || (!frequency && recurrence.kind === 'none')}
+                onPress={saveRepeat}
+              />
+            </>
+          )}
+        </>
+      )}
       {!dirty && parentPicker}
       {!dirty && movePicker}
       {!dirty && onAddSubtask && (

@@ -1002,8 +1002,10 @@ export function TasksScreen({
                 )
               }
               onSave={(change) => void saveEdit(change)}
-              onRepeat={(rule) =>
-                void run(() => updateTaskRecurrence(session, calendar, selected, rule, options))
+              onRepeat={(rule, startIfMissing) =>
+                void run(() =>
+                  updateTaskRecurrence(session, calendar, selected, rule, options, startIfMissing),
+                )
               }
             />
           ) : (

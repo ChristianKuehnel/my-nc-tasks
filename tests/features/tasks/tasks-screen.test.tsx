@@ -637,6 +637,31 @@ it.each([
   },
 );
 
+it('offers a repeat rule for an undated task and saves it together with today’s start', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const today = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const localDate = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+  await render(
+    <TasksScreen session={session} calendar={calendar} task={item} onBack={jest.fn()} />,
+  );
+  await fireEvent.press(await screen.findByRole('button', { name: 'Repeat options' }));
+  expect(screen.getByLabelText('Repeat start')).toHaveProp('value', localDate);
+  expect(screen.getByRole('button', { name: 'Save repeat rule' })).toBeDisabled();
+  expect(service.updateTaskRecurrence).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'weekly' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Save repeat rule' }));
+  expect(service.updateTaskRecurrence).toHaveBeenCalledWith(
+    session,
+    calendar,
+    item,
+    { frequency: 'WEEKLY', interval: 1 },
+    undefined,
+    { kind: 'date', value: localDate },
+  );
+  expect(service.updateTask).not.toHaveBeenCalled();
+});
+
 it('adds a task from the keyboard, ignores blank submissions, and reloads the list', async () => {
   jest.mocked(service.createTask).mockResolvedValue(item.url);
   await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);

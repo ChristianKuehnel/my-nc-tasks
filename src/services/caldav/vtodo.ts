@@ -370,7 +370,9 @@ export interface SimpleTaskRecurrence {
 }
 
 export type TaskRecurrence =
-  { kind: 'unavailable' | 'unsupported' | 'none' } | { kind: 'simple'; rule: SimpleTaskRecurrence };
+  | { kind: 'unavailable' | 'unsupported' }
+  | { kind: 'none'; needsStart?: true }
+  | { kind: 'simple'; rule: SimpleTaskRecurrence };
 
 function validRule(rule: SimpleTaskRecurrence): boolean {
   return (
@@ -394,8 +396,10 @@ export function readTaskRecurrence(source: string): TaskRecurrence {
     return { kind: 'unsupported' };
   }
   const rules = todo.getAllProperties('rrule');
+  const starts = todo.getAllProperties('dtstart');
+  if (!rules.length && !starts.length) return { kind: 'none', needsStart: true };
   const start = resource.occurrences[0].start;
-  if (!start || todo.getAllProperties('dtstart').length !== 1) {
+  if (!start || starts.length !== 1) {
     return { kind: rules.length ? 'unsupported' : 'unavailable' };
   }
   try {
@@ -422,14 +426,23 @@ export function readTaskRecurrence(source: string): TaskRecurrence {
   return validRule(rule) ? { kind: 'simple', rule } : { kind: 'unsupported' };
 }
 
-export function editTaskRecurrence(source: string, rule: SimpleTaskRecurrence | null): string {
-  const { kind } = readTaskRecurrence(source);
-  if (kind === 'unavailable' || kind === 'unsupported') {
+export function editTaskRecurrence(
+  source: string,
+  rule: SimpleTaskRecurrence | null,
+  startIfMissing?: TaskTime,
+): string {
+  const recurrence = readTaskRecurrence(source);
+  if (recurrence.kind === 'unavailable' || recurrence.kind === 'unsupported') {
     throw new Error(
       'Recurrence editing requires a valid start and a task without advanced recurrence or exceptions.',
     );
   }
   if (rule !== null && !validRule(rule)) throw new Error('Invalid task recurrence rule.');
+  if (recurrence.kind === 'none' && recurrence.needsStart) {
+    if (rule === null) return source;
+    if (!startIfMissing) throw new Error('Choose a start date for the repeat rule.');
+    source = editBasicTask(source, { start: startIfMissing });
+  }
   return replaceTaskProperties(
     source,
     new Map([['rrule', rule === null ? null : `FREQ=${rule.frequency};INTERVAL=${rule.interval}`]]),

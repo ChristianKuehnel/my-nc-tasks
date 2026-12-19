@@ -10,6 +10,7 @@ import {
   parseVTodoResource,
   type BasicTaskChange,
   type SimpleTaskRecurrence,
+  type TaskTime,
   type VTodoResource,
 } from './vtodo';
 import { parseTaskReport } from './task-report';
@@ -405,6 +406,7 @@ export async function updateTaskRecurrence(
   task: DavTask,
   rule: SimpleTaskRecurrence | null,
   deps: MutationDeps = {},
+  startIfMissing?: TaskTime,
 ): Promise<void> {
   requireAccess(calendar, true);
   const { status } = await webdavRequest({
@@ -414,7 +416,7 @@ export async function updateTaskRecurrence(
     url: taskUrl(calendar, task.url),
     headers: { 'If-Match': strongEtag(task.etag) },
     contentType: 'text/calendar; charset=utf-8',
-    body: editTaskRecurrence(task.resource.serialize(), rule),
+    body: editTaskRecurrence(task.resource.serialize(), rule, startIfMissing),
   });
   requireMutationStatus(status);
 }

@@ -194,6 +194,12 @@ For a repeating task (#164), move the entire series the same way. In the
 destination, check that its repeat rule still matches the source; if the
 series has an exception, verify the exception still belongs to it.
 
+For a task with no start date (#168), open **Repeat options** while online.
+Check that **Repeat start** shows today's date and can be changed. Select
+a frequency and save. Reopen the task and check both the saved start and
+the repeat rule. Closing the options without saving should leave the task
+undated.
+
 ### Phase 2.7: smart views on iPhone
 
 From **Task lists**, open Today, Scheduled, All, and Important. Using two
