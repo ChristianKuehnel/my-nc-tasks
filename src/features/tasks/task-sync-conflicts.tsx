@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import type { BasicTaskChange, CalDAVCalendar, DavTask, TaskOccurrence } from '@/services/caldav';
+import { CalDAVError } from '@/services/caldav/http';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
 import type { QueuedTaskEdit } from '@/services/storage/task-edit-queue';
 import { TaskButton } from './task-controls';
@@ -9,6 +10,26 @@ import { TaskConflictComparison } from './task-conflict-comparison';
 import { taskEntry } from './smart-views';
 
 type ServerVersion = { calendar: CalDAVCalendar; task: DavTask };
+
+function comparisonFailure(error: unknown): string {
+  if (error instanceof CalDAVError) {
+    switch (error.code) {
+      case 'network':
+      case 'timeout':
+        return 'Couldn’t reach Nextcloud. Try the comparison again when connected.';
+      case 'unauthorized':
+      case 'forbidden':
+        return 'Nextcloud did not grant write access to this task.';
+      case 'not_found':
+        return 'The original task or its list is no longer available in Nextcloud.';
+      case 'conflict':
+        return 'Could not verify the current task revision. Try the comparison again.';
+      case 'bad_request':
+        return 'The current task cannot be compared safely.';
+    }
+  }
+  return 'Could not load the current task from Nextcloud. Your edit is still saved here.';
+}
 
 export function TaskSyncConflicts({
   edits,
@@ -118,10 +139,13 @@ function EditConflictReview({
     setLoading(true);
     try {
       const current = await load();
-      if (taskEntry(current.task).uid !== local.uid) throw new Error('Task identity changed');
+      if (taskEntry(current.task).uid !== local.uid) {
+        setError('The task in Nextcloud no longer matches your saved edit.');
+        return;
+      }
       setServer(current);
-    } catch {
-      setError('Could not compare with Nextcloud. The original task must still be writable.');
+    } catch (error) {
+      setError(comparisonFailure(error));
     } finally {
       setLoading(false);
     }

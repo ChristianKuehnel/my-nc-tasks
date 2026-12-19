@@ -21,7 +21,6 @@ import {
   deleteTask,
   discoverCalendars,
   listTasks,
-  readTask,
   readTaskRecurrence,
   setTaskParent,
   updateTask,
@@ -578,16 +577,25 @@ export function TasksScreen({
 
   async function loadCurrentConflict(edit: QueuedTaskEdit) {
     const { calendars } = await discoverCalendars(session, options);
-    const destination = calendars.find(
-      ({ url, isTaskList, canRead, canWrite }) =>
-        url === edit.listUrl && isTaskList && canRead && canWrite,
-    );
-    if (!destination) throw new Error('List is no longer writable');
-    const task = await readTask(session, destination, edit.taskUrl, options);
-    if (!comparisonRevision(task)) {
-      throw new Error('Task does not have a supported writable revision');
+    const destination = calendars.find(({ url, isTaskList }) => url === edit.listUrl && isTaskList);
+    if (!destination) throw new CalDAVError('not_found', 'The task list is no longer available.');
+    if (!destination.canRead || !destination.canWrite) {
+      throw new CalDAVError('forbidden', 'The task list is no longer writable.');
     }
-    assertSingleTask(task.resource.serialize());
+
+    // Use the same calendar-data and ETag pair that list refresh uses, including
+    // when the task is accessed through a Nextcloud share.
+    const currentTasks = await listTasks(session, destination, options);
+    const task = currentTasks.find(({ url }) => url === edit.taskUrl);
+    if (!task) throw new CalDAVError('not_found', 'The task is no longer in this list.');
+    if (!comparisonRevision(task)) {
+      throw new CalDAVError('conflict', 'The task does not have a strong revision.');
+    }
+    try {
+      assertSingleTask(task.resource.serialize());
+    } catch {
+      throw new CalDAVError('bad_request', 'This task cannot be edited as a single task.');
+    }
     return { calendar: destination, task };
   }
 
