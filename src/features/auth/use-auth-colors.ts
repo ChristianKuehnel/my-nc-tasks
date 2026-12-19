@@ -28,6 +28,7 @@ const dark: typeof light = {
   disabledActionText: '#cbd5e1',
 };
 
-export function useAuthColors() {
-  return useColorScheme() === 'dark' ? dark : light;
+export function useAuthColors(appearance?: 'light' | 'dark') {
+  const systemAppearance = useColorScheme();
+  return (appearance ?? systemAppearance) === 'dark' ? dark : light;
 }
