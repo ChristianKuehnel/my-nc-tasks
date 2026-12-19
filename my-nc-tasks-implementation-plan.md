@@ -264,7 +264,7 @@ release authorization.
 
 **PR 1.7 acceptance:**
 
-- Trashed owned task lists are absent from active lists after refresh and accessible in a separate Trash view. Restore returns a list and its tasks to the active view. Use the server's trash and retention policy rather than maintaining a separate local trash.
+- Trashed owned task lists are absent from active lists after refresh and accessible through **Deleted lists** at the bottom of the overview. Restore returns a list and its tasks to the active view. Use the server's trash and retention policy rather than maintaining a separate local trash.
 - Shared lists continue to offer unsubscribe, not trash or restore. Surface permission failures and items that expired or were removed on the server, without reporting a successful move or restore.
 - Add mocked coverage for move, list, and restore; unsupported and forbidden responses; and active-list refresh. On a dedicated Nextcloud test account and an iPhone, verify a disposable list with a task can be trashed and restored without losing the task.
 
