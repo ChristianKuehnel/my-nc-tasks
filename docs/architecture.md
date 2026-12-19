@@ -504,8 +504,12 @@ VTODO to the same queue with a stable task URL and no base ETag. Replay
 checks current permissions and uses `If-None-Match: *`, never replacing
 an existing resource. An ambiguous online create queues the same UID;
 if the original PUT succeeded, a conflict can appear on replay rather
-than creating a duplicate. Offline delete, completion, recurrence
-changes, and automatic sync are not included.
+than creating a duplicate. Completion and reopening of supported cached
+tasks use the same revision-safe edit queue. The list shows queued
+completion until sync or a conflict without replacing the cached server
+body; a newer server revision takes precedence in the list. Pending
+reminders stay scheduled until completion is confirmed by Nextcloud.
+Offline delete, recurrence changes, and automatic sync are not included.
 
 ### Device-local reminders (#106)
 

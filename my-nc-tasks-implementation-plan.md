@@ -250,6 +250,7 @@ Automated formatter behavior: developers/agents run `pnpm format` to fix style; 
   - **First slice (#77):** persist and replay basic task edits using their original strong ETags.
   - **Editor and queue UI (#79):** save basic edits offline, sync explicitly, and review or discard conflicting local edits. Automatic sync, merge resolution, and offline delete remain separate.
   - **Offline creation (#88):** add tasks to previously loaded writable lists, with a stable UID and a create-only precondition on replay.
+  - **Offline completion and reopening (#130):** queue status changes for supported saved tasks with their original strong revision and reflect them in the list until sync or conflict.
 - **PR 3.5 — Local notification scheduling:** Expo Notifications, permissions, add/update/cancel/reschedule reminders, airplane mode, restart reconciliation. Distinguish due dates from actual reminder/`VALARM` semantics; document timezone and iOS limits.
   - **Foreground delivery (#114):** register the iOS presentation handler on startup without opening a task or changing the background schedule.
   - **Completion and deletion (#118):** cancel the device-local schedule after a successful in-app task completion or deletion.

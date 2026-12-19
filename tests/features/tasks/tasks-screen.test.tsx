@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Alert, Platform } from 'react-native';
 import { TasksScreen } from '@/features/tasks/tasks-screen';
 import * as service from '@/services/caldav';
-import { parseVTodoResource } from '@/services/caldav/vtodo';
+import { editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
 import {
   reconcileTaskReminders,
   removeTaskReminder,
@@ -539,6 +539,81 @@ it('shows completion in the row and lets the circle complete or reopen the task'
   expect(removeTaskReminder).toHaveBeenCalledTimes(1);
   expect(removeTaskReminder).toHaveBeenCalledWith(reminderKey);
   expect(saveTaskReminder).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'queues a cached completion toggle (was completed: %s)',
+  async (wasCompleted) => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const cached = {
+      ...item,
+      etag: null,
+      syncRevision: item.etag,
+      resource: wasCompleted
+        ? parseVTodoResource(
+            item.resource.serialize().replace('END:VTODO', 'STATUS:COMPLETED\r\nEND:VTODO'),
+          )
+        : item.resource,
+    };
+    jest.mocked(readCache.readTasks).mockResolvedValue([cached]);
+    jest.mocked(service.listTasks).mockRejectedValue(new service.CalDAVError('network', 'Offline'));
+    jest
+      .mocked(taskEditQueue.list)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          id: 1,
+          listUrl: calendar.url,
+          taskUrl: item.url,
+          baseEtag: item.etag,
+          conflicted: 0,
+          payload: editBasicTask(cached.resource.serialize(), {
+            completed: !wasCompleted,
+            at: new Date(),
+          }),
+        },
+      ]);
+    await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+    await screen.findByText(/Couldn’t reach Nextcloud/);
+    if (wasCompleted)
+      await fireEvent.press(screen.getByRole('button', { name: 'Completed tasks (1)' }));
+    await fireEvent.press(
+      screen.getByRole('checkbox', { name: `${wasCompleted ? 'Reopen' : 'Complete'} Buy milk` }),
+    );
+    expect(taskEditQueue.enqueue).toHaveBeenCalledWith(
+      session,
+      calendar,
+      { ...cached, etag: item.etag },
+      { completed: !wasCompleted, at: expect.any(Date) },
+    );
+    expect(service.updateTask).not.toHaveBeenCalled();
+    expect(removeTaskReminder).not.toHaveBeenCalled();
+    expect(readCache.writeTasks).not.toHaveBeenCalled();
+    if (!wasCompleted) {
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Completed tasks (1)', expanded: false }),
+      );
+    }
+    expect(
+      await screen.findByRole('checkbox', { name: 'Buy milk', checked: !wasCompleted }),
+    ).toBeDisabled();
+    expect(screen.getByText('Pending sync')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Sync pending edits' })).toBeOnTheScreen();
+  },
+);
+
+it('queues the original completion revision if the connection drops during the write', async () => {
+  jest
+    .mocked(service.updateTask)
+    .mockRejectedValue(new service.CalDAVError('timeout', 'Timed out'));
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await fireEvent.press(await screen.findByRole('checkbox', { name: 'Complete Buy milk' }));
+  expect(taskEditQueue.enqueue).toHaveBeenCalledWith(session, calendar, item, {
+    completed: true,
+    at: expect.any(Date),
+  });
+  expect(await screen.findByText(/Couldn’t reach Nextcloud/)).toBeOnTheScreen();
+  expect(removeTaskReminder).not.toHaveBeenCalled();
 });
 
 it('keeps the reminder when Nextcloud rejects completion', async () => {
