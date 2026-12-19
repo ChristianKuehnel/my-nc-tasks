@@ -9,7 +9,12 @@ const actionIcons = {
   trash: 'trash-can-outline',
   unsubscribe: 'link-off',
 } as const;
-const navigationIcons = { back: 'chevron-back', confirm: 'checkmark' } as const;
+const accentIcons = {
+  back: 'chevron-back',
+  confirm: 'checkmark',
+  add: 'add',
+  refresh: 'refresh',
+} as const;
 
 export function TaskIconButton({
   icon,
@@ -17,14 +22,14 @@ export function TaskIconButton({
   onPress,
   disabled = false,
 }: {
-  icon: keyof typeof actionIcons | keyof typeof navigationIcons;
+  icon: keyof typeof actionIcons | keyof typeof accentIcons;
   label: string;
   onPress: () => void;
   disabled?: boolean;
 }) {
   const colors = useAuthColors();
-  const isNavigation = icon === 'back' || icon === 'confirm';
-  const color = disabled ? colors.muted : isNavigation ? colors.action : colors.text;
+  const isAccent = icon === 'back' || icon === 'confirm' || icon === 'add' || icon === 'refresh';
+  const color = disabled ? colors.muted : isAccent ? colors.action : colors.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -34,8 +39,8 @@ export function TaskIconButton({
       onPress={onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
-      {isNavigation ? (
-        <Ionicons name={navigationIcons[icon]} size={26} color={color} accessible={false} />
+      {isAccent ? (
+        <Ionicons name={accentIcons[icon]} size={26} color={color} accessible={false} />
       ) : (
         <MaterialCommunityIcons
           name={actionIcons[icon]}

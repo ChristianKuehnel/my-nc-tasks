@@ -9,6 +9,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -34,7 +35,7 @@ import { readCache } from '@/services/storage/read-cache';
 import { CalDAVError } from '@/services/caldav/http';
 import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
 import { replayTaskEdits } from '@/services/sync/replay-task-edits';
-import { TaskButton, TaskField } from './task-controls';
+import { TaskButton } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
 import { TaskEditor } from './task-editor';
 import { TaskReminder } from './task-reminder';
@@ -192,7 +193,16 @@ const rowStyles = StyleSheet.create({
 const headerStyles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { flex: 1, fontSize: 28, fontWeight: '700' },
-  refresh: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+});
+
+const quickAddStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  input: { flex: 1, minHeight: 44, paddingHorizontal: 12, fontSize: 17 },
 });
 
 const sectionStyles = StyleSheet.create({
@@ -534,16 +544,17 @@ export function TasksScreen({
     tasks !== null &&
     (calendar.canWrite || calendar.cachedCanWrite === true) &&
     (notice?.kind === 'warning' || (!stale && calendar.cachedCanWrite === true));
+  const newTaskTitle = title.trim();
+  const addDisabled = busy || !newTaskTitle || edits === null || (!canWrite && !canAddLocally);
   const add = () => {
-    const summary = title.trim();
-    if (!summary || edits === null || (!canWrite && !canAddLocally)) return;
+    if (addDisabled) return;
     void run(
       async () => {
         const uid = randomUUID();
         const at = new Date();
         if (canWrite) {
           try {
-            await createTask(session, calendar, uid, summary, at, options);
+            await createTask(session, calendar, uid, newTaskTitle, at, options);
             return;
           } catch (error) {
             if (!isConnectionError(error)) throw error;
@@ -555,7 +566,7 @@ export function TasksScreen({
           session,
           { ...calendar, canWrite: true },
           uid,
-          summary,
+          newTaskTitle,
           at,
         );
         setTitle('');
@@ -574,7 +585,6 @@ export function TasksScreen({
       !canWrite,
     );
   };
-  const addDisabled = busy || (!canWrite && !canAddLocally) || edits === null;
   const openRows: ReactElement[] = [];
   const completedRows: ReactElement[] = [];
   const editsByTask = new Map(
@@ -725,34 +735,23 @@ export function TasksScreen({
           keyboardShouldPersistTaps="handled"
         >
           {!selected && (
-            <>
+            <View style={headerStyles.row}>
               <TaskIconButton
                 icon="back"
                 label="Back to lists"
                 disabled={busy && !stale}
                 onPress={back}
               />
-              <View style={headerStyles.row}>
-                <Text
-                  accessibilityRole="header"
-                  style={[headerStyles.title, { color: colors.text }]}
-                >
-                  {calendar.displayName}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Refresh tasks"
-                  accessibilityState={{ disabled: busy }}
-                  disabled={busy}
-                  onPress={() => void run()}
-                  style={headerStyles.refresh}
-                >
-                  <Text style={{ color: busy ? colors.muted : colors.action, fontSize: 24 }}>
-                    ↻
-                  </Text>
-                </Pressable>
-              </View>
-            </>
+              <Text accessibilityRole="header" style={[headerStyles.title, { color: colors.text }]}>
+                {calendar.displayName}
+              </Text>
+              <TaskIconButton
+                icon="refresh"
+                label="Refresh tasks"
+                disabled={busy}
+                onPress={() => void run()}
+              />
+            </View>
           )}
           {!knownWritable && <Text style={{ color: colors.muted }}>Read-only list</Text>}
           {!selected && stale && tasks !== null && notice?.kind !== 'warning' && (
@@ -860,15 +859,30 @@ export function TasksScreen({
             />
           ) : (
             <>
-              {(calendar.canWrite || calendar.cachedCanWrite) && (
-                <>
-                  <TaskField label="New task title" value={title} onChangeText={setTitle} />
-                  <TaskButton
+              {knownWritable && (
+                <View
+                  style={[
+                    quickAddStyles.row,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <TextInput
+                    accessibilityLabel="New task title"
+                    placeholder="New task"
+                    placeholderTextColor={colors.muted}
+                    style={[quickAddStyles.input, { color: colors.text }]}
+                    value={title}
+                    onChangeText={setTitle}
+                    returnKeyType="done"
+                    onSubmitEditing={add}
+                  />
+                  <TaskIconButton
+                    icon="add"
                     label="Add task"
-                    disabled={addDisabled || !title.trim()}
+                    disabled={addDisabled}
                     onPress={add}
                   />
-                </>
+                </View>
               )}
               {tasks?.length === 0 && visibleTasks.length === 0 && (
                 <Text style={{ color: colors.muted }}>No tasks yet.</Text>

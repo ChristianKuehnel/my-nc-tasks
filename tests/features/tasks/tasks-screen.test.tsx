@@ -471,12 +471,20 @@ it('adds a subtask directly from the parent editor and refreshes the list on ret
   expect(onBack).toHaveBeenCalled();
 });
 
-it('adds a task and reloads the list', async () => {
+it('adds a task from the keyboard, ignores blank submissions, and reloads the list', async () => {
   jest.mocked(service.createTask).mockResolvedValue(item.url);
   await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
   await screen.findByRole('button', { name: 'Open Buy milk' });
-  await fireEvent.changeText(screen.getByLabelText('New task title'), '  New task  ');
-  await fireEvent.press(screen.getByRole('button', { name: 'Add task' }));
+  const input = screen.getByLabelText('New task title');
+  const add = screen.getByRole('button', { name: 'Add task' });
+  await fireEvent.changeText(input, '   ');
+  expect(add).toBeDisabled();
+  await fireEvent(input, 'submitEditing');
+  expect(service.createTask).not.toHaveBeenCalled();
+  await fireEvent.changeText(input, '  New task  ');
+  expect(add).toBeEnabled();
+  expect(screen.queryByText('Add task')).toBeNull();
+  await fireEvent(input, 'submitEditing');
   expect(service.createTask).toHaveBeenCalledWith(
     session,
     calendar,
@@ -486,6 +494,7 @@ it('adds a task and reloads the list', async () => {
     undefined,
   );
   expect(service.listTasks).toHaveBeenCalledTimes(2);
+  expect(input).toHaveProp('value', '');
 });
 
 it('edits changed fields only and requires a refresh after a conflict', async () => {
@@ -530,8 +539,7 @@ it('refreshes tasks from a compact, labeled icon', async () => {
   await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
   await screen.findByRole('button', { name: 'Open Buy milk' });
   const refresh = screen.getByRole('button', { name: 'Refresh tasks' });
-  expect(refresh).toHaveTextContent('↻');
-  expect(refresh).toHaveStyle({ width: 44, height: 44 });
+  expect(refresh).toHaveStyle({ minWidth: 44, minHeight: 44 });
   expect(screen.queryByText('Refresh tasks')).toBeNull();
   await fireEvent.press(refresh);
   expect(service.listTasks).toHaveBeenCalledTimes(2);
