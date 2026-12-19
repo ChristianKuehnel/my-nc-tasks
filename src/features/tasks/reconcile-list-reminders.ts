@@ -20,6 +20,11 @@ export async function reconcileListReminders(
     {
       activeTaskUrls: [...active],
       inactiveTaskUrls: [...known].filter((url) => !active.has(url)),
+      currentTasks: tasks.map((task) => ({
+        url: task.url,
+        active: active.has(task.url),
+        payload: task.resource.serialize,
+      })),
       startedAt,
       signal,
     },

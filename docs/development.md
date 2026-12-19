@@ -187,9 +187,9 @@ links in an owned writable list while online. In its editor tap
 **Move to another list**, choose a different writable list, and confirm.
 The source should refresh without the task; the destination should
 contain it once with its original fields. Try the same with a pending
-iPhone reminder and verify the move is blocked and the reminder remains.
-The editor should stay writable. Remove the reminder and confirm the move
-again without leaving the editor (#161).
+iPhone reminder (#163). Reopen the task in its destination and check
+that the same scheduled time is shown. Let it fire to verify that the
+original title appears once.
 For a repeating task (#164), move the entire series the same way. In the
 destination, check that its repeat rule still matches the source; if the
 series has an exception, verify the exception still belongs to it.

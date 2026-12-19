@@ -142,9 +142,13 @@ describe('task hierarchy and moves', () => {
       .mockResolvedValueOnce(multistatus())
       .mockResolvedValueOnce(new Response(null, { status: 201 }));
     const newUrl = `${destination.url}task.ics`;
-    await expect(moveTask(credentials, calendar, destination, task, { fetchImpl })).resolves.toBe(
-      newUrl,
-    );
+    const prepare = jest.fn(async () => {
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+    await expect(
+      moveTask(credentials, calendar, destination, task, { fetchImpl }, prepare),
+    ).resolves.toBe(newUrl);
+    expect(prepare).toHaveBeenCalledWith(newUrl, expect.objectContaining({ url, etag: task.etag }));
     expect(fetchImpl).toHaveBeenNthCalledWith(
       3,
       url,

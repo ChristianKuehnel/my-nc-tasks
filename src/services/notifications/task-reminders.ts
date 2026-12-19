@@ -1,5 +1,12 @@
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import type { NotificationRequest } from 'expo-notifications';
+import { CalDAVError } from '@/services/caldav/http';
+import {
+  reminderBindings,
+  type ReminderBinding,
+  type ReminderBindings,
+  type ReminderMove,
+} from './task-reminder-bindings';
 
 type ReminderAccount = { serverUrl: string; loginName: string };
 type ReminderKey = ReminderAccount & { taskUrl: string };
@@ -9,6 +16,7 @@ type ReminderSnapshot = {
   inactiveTaskUrls: readonly string[];
   startedAt: number;
   signal?: AbortSignal;
+  currentTasks?: readonly { url: string; active: boolean; payload: () => string }[];
 };
 const REMINDER_PREFIX = 'task-reminder:';
 
@@ -31,15 +39,49 @@ function listKey({ serverUrl, loginName, listUrl }: ReminderList) {
   );
 }
 
+function bodyHash(payload: string) {
+  return digestStringAsync(CryptoDigestAlgorithm.SHA256, payload);
+}
+
+function movedBinding(binding: ReminderBinding, move: ReminderMove): ReminderBinding {
+  return {
+    notificationId: binding.notificationId,
+    taskId: move.taskId,
+    listId: move.listId,
+    boundAt: Date.now(),
+  };
+}
+
 export function createTaskReminders(
   load: () => Promise<typeof import('expo-notifications')> = () => import('expo-notifications'),
+  bindings: ReminderBindings = reminderBindings,
 ) {
   let pendingScheduleChange = Promise.resolve();
 
-  function serializeScheduleChange(change: () => Promise<void>): Promise<void> {
+  function serializeScheduleChange<T>(change: () => Promise<T>): Promise<T> {
     const result = pendingScheduleChange.then(change);
-    pendingScheduleChange = result.catch(() => undefined);
+    pendingScheduleChange = result.then(
+      () => undefined,
+      () => undefined,
+    );
     return result;
+  }
+
+  async function getBindings(pending: NotificationRequest[]) {
+    const ids = new Set(pending.map(({ identifier }) => identifier));
+    const rows = await bindings.list();
+    for (const row of rows) {
+      if (!ids.has(row.notificationId)) await bindings.remove(row.notificationId);
+    }
+    return new Map(
+      rows
+        .filter(({ notificationId }) => ids.has(notificationId))
+        .map((row) => [row.notificationId, row]),
+    );
+  }
+
+  function taskId(request: NotificationRequest, saved: Map<string, ReminderBinding>) {
+    return saved.get(request.identifier)?.taskId ?? request.identifier;
   }
 
   async function enableForegroundTaskReminders(): Promise<void> {
@@ -68,12 +110,17 @@ export function createTaskReminders(
   }
 
   async function readTaskReminder(key: ReminderKey): Promise<Date | null> {
-    await pendingScheduleChange;
-    const notifications = await load();
-    const id = await identifier(key);
-    const pending = await notifications.getAllScheduledNotificationsAsync();
-    const timestamp = pending.find((request) => request.identifier === id)?.content.data?.remindAt;
-    return typeof timestamp === 'number' && Number.isFinite(timestamp) ? new Date(timestamp) : null;
+    return serializeScheduleChange(async () => {
+      const notifications = await load();
+      const id = await identifier(key);
+      const pending = await notifications.getAllScheduledNotificationsAsync();
+      const saved = await getBindings(pending);
+      const timestamp = pending.find((request) => taskId(request, saved) === id)?.content.data
+        ?.remindAt;
+      return typeof timestamp === 'number' && Number.isFinite(timestamp)
+        ? new Date(timestamp)
+        : null;
+    });
   }
 
   function saveTaskReminder(
@@ -101,12 +148,31 @@ export function createTaskReminders(
     if (!allowed() && permission.canAskAgain)
       permission = await notifications.requestPermissionsAsync();
     if (!allowed()) throw new Error('Allow notifications in iPhone Settings to set a reminder.');
-    const id = await identifier(key);
+    const logicalId = await identifier(key);
     const reminderList = await listKey(key);
+    const pending = await notifications.getAllScheduledNotificationsAsync();
+    const saved = await getBindings(pending);
+    if ([...saved.values()].some(({ move }) => move?.taskId === logicalId)) {
+      throw new Error('Refresh the original and new task lists before setting a reminder here.');
+    }
+    const current = pending.find((request) => taskId(request, saved) === logicalId);
+    let id = current?.identifier ?? logicalId;
+    // A moved reminder may still use the original iOS identifier even when
+    // another task now occupies its original URL.
+    for (
+      let suffix = 1;
+      !current && pending.some(({ identifier }) => identifier === id);
+      suffix++
+    ) {
+      id = `${REMINDER_PREFIX}${await bodyHash(`${logicalId}:${suffix}`)}`;
+    }
     if (timestamp <= Date.now()) throw new Error('Choose a time in the future.');
 
     // iOS replaces a pending request with the same identifier. Do not cancel
     // first: a failed reschedule should not remove the previous reminder.
+    if (id !== logicalId && !saved.has(id)) {
+      await bindings.put({ notificationId: id, taskId: logicalId, listId: reminderList });
+    }
     await notifications.scheduleNotificationAsync({
       identifier: id,
       content: {
@@ -118,14 +184,85 @@ export function createTaskReminders(
     });
   }
 
-  async function removeTaskReminder(key: ReminderKey): Promise<void> {
-    const notifications = await load();
-    await notifications.cancelScheduledNotificationAsync(await identifier(key));
+  function removeTaskReminder(key: ReminderKey): Promise<void> {
+    return serializeScheduleChange(async () => {
+      const id = await identifier(key);
+      await cancelPending((pending, saved) =>
+        pending.filter((request) => taskId(request, saved) === id),
+      );
+    });
+  }
+
+  // Keep the original iOS request; only its association with a task changes.
+  // Persist the intent before MOVE so a process exit cannot detach the timer.
+  function moveTaskWithReminder(
+    source: ReminderKey & ReminderList,
+    destinationListUrl: string,
+    moveTask: (prepare: (taskUrl: string, payload: string) => Promise<void>) => Promise<string>,
+  ): Promise<boolean> {
+    return serializeScheduleChange(async () => {
+      const notifications = await load();
+      const sourceId = await identifier(source);
+      let staged: ReminderBinding | undefined;
+      let previous: ReminderBinding | undefined;
+
+      try {
+        await moveTask(async (destinationUrl, payload) => {
+          const pending = await notifications.getAllScheduledNotificationsAsync();
+          const saved = await getBindings(pending);
+          const request = pending.find((item) => taskId(item, saved) === sourceId);
+          if (!request) return;
+          const destinationId = await identifier({ ...source, taskUrl: destinationUrl });
+          if (pending.some((item) => taskId(item, saved) === destinationId)) {
+            throw new Error('The destination already has an iPhone reminder at this address.');
+          }
+          previous = saved.get(request.identifier);
+          staged = {
+            notificationId: request.identifier,
+            taskId: sourceId,
+            listId: await listKey(source),
+            move: {
+              taskId: destinationId,
+              listId: await listKey({ ...source, listUrl: destinationListUrl }),
+              bodyHash: await bodyHash(payload),
+              startedAt: Date.now(),
+              sourceMissing: false,
+              destinationMatches: false,
+            },
+          };
+          await bindings.put(staged);
+        });
+      } catch (error) {
+        if (
+          staged &&
+          error instanceof CalDAVError &&
+          error.status &&
+          [400, 401, 403, 404, 405, 409, 412, 423, 501].includes(error.status)
+        ) {
+          await (previous ? bindings.put(previous) : bindings.remove(staged.notificationId)).catch(
+            () => undefined,
+          );
+        }
+        throw error;
+      }
+
+      if (staged?.move) {
+        try {
+          await bindings.put(movedBinding(staged, staged.move));
+        } catch {
+          // The server move succeeded. The journal and original timer are
+          // still present; complete snapshots can recover the association.
+          return false;
+        }
+      }
+      return true;
+    });
   }
 
   async function cancelPending(
     select: (
       pending: NotificationRequest[],
+      saved: Map<string, ReminderBinding>,
     ) => NotificationRequest[] | Promise<NotificationRequest[]>,
     signal?: AbortSignal,
   ): Promise<void> {
@@ -133,11 +270,17 @@ export function createTaskReminders(
     const notifications = await load();
     const pending = await notifications.getAllScheduledNotificationsAsync();
     if (signal?.aborted) return;
-    const matches = await select(pending.filter(({ identifier }) => isReminderId(identifier)));
+    const requests = pending.filter(({ identifier }) => isReminderId(identifier));
+    if (requests.length === 0) return;
+    const saved = await getBindings(requests);
+    const matches = await select(requests, saved);
     if (signal?.aborted) return;
     const ids = new Set(matches.map(({ identifier }) => identifier));
     const results = await Promise.allSettled(
-      [...ids].map(async (id) => notifications.cancelScheduledNotificationAsync(id)),
+      [...ids].map(async (id) => {
+        await notifications.cancelScheduledNotificationAsync(id);
+        if (saved.has(id)) await bindings.remove(id);
+      }),
     );
     if (results.some(({ status }) => status === 'rejected')) {
       throw new Error('Could not cancel all task reminders.');
@@ -157,10 +300,12 @@ export function createTaskReminders(
       const legacyIds = new Set(
         await Promise.all(savedTaskUrls.map((taskUrl) => identifier({ ...key, taskUrl }))),
       );
-      await cancelPending((pending) =>
-        pending.filter(({ identifier, content }) => {
-          const tag = content.data?.reminderList;
-          return tag === scope || (tag === undefined && legacyIds.has(identifier));
+      await cancelPending((pending, saved) =>
+        pending.filter((request) => {
+          const binding = saved.get(request.identifier);
+          if (binding?.move) return false;
+          const tag = binding?.listId ?? request.content.data?.reminderList;
+          return tag === scope || (tag === undefined && legacyIds.has(taskId(request, saved)));
         }),
       );
     });
@@ -168,16 +313,12 @@ export function createTaskReminders(
 
   function reconcileTaskReminders(key: ReminderList, snapshot: ReminderSnapshot): Promise<void> {
     return serializeScheduleChange(() =>
-      cancelPending(async (pending) => {
-        if (pending.length === 0) return [];
+      cancelPending(async (pending, saved) => {
         const scope = await listKey(key);
-        const candidates = pending.filter(({ content }) => {
-          const tag = content.data?.reminderList;
-          const savedAt = content.data?.savedAt;
-          return (
-            (tag === scope || tag === undefined) &&
-            !(typeof savedAt === 'number' && savedAt >= snapshot.startedAt)
-          );
+        const candidates = pending.filter((request) => {
+          const binding = saved.get(request.identifier);
+          const tag = binding?.listId ?? request.content.data?.reminderList;
+          return tag === scope || tag === undefined || binding?.move?.listId === scope;
         });
         if (candidates.length === 0) return [];
         const [activeIds, inactiveIds] = await Promise.all(
@@ -186,11 +327,53 @@ export function createTaskReminders(
               new Set(await Promise.all(urls.map((taskUrl) => identifier({ ...key, taskUrl })))),
           ),
         );
-        return candidates.filter(({ identifier, content }) =>
-          content.data?.reminderList === scope
-            ? !activeIds.has(identifier)
-            : inactiveIds.has(identifier),
-        );
+        for (const binding of saved.values()) {
+          const move = binding.move;
+          if (
+            !move ||
+            !snapshot.currentTasks ||
+            snapshot.startedAt <= move.startedAt ||
+            snapshot.signal?.aborted
+          )
+            continue;
+
+          if (scope === binding.listId) {
+            const currentIds = await Promise.all(
+              snapshot.currentTasks.map(({ url }) => identifier({ ...key, taskUrl: url })),
+            );
+            move.sourceMissing = !currentIds.includes(binding.taskId);
+          } else if (scope === move.listId) {
+            move.destinationMatches = false;
+            for (const { url, active, payload } of snapshot.currentTasks) {
+              if (!active) continue;
+              if ((await identifier({ ...key, taskUrl: url })) !== move.taskId) continue;
+              move.destinationMatches = (await bodyHash(payload())) === move.bodyHash;
+              break;
+            }
+          } else {
+            continue;
+          }
+          if (snapshot.signal?.aborted) return [];
+          const updated =
+            move.sourceMissing && move.destinationMatches ? movedBinding(binding, move) : binding;
+          await bindings.put(updated);
+          saved.set(binding.notificationId, updated);
+        }
+        return candidates.filter((request) => {
+          const binding = saved.get(request.identifier);
+          if (binding?.move) return false;
+          const scopeId = binding?.listId ?? request.content.data?.reminderList;
+          const savedAt = request.content.data?.savedAt;
+          if (
+            (binding?.boundAt ?? 0) >= snapshot.startedAt ||
+            (typeof savedAt === 'number' && savedAt >= snapshot.startedAt)
+          )
+            return false;
+          const id = taskId(request, saved);
+          return scopeId === scope
+            ? !activeIds.has(id)
+            : scopeId === undefined && inactiveIds.has(id);
+        });
       }, snapshot.signal),
     );
   }
@@ -200,6 +383,7 @@ export function createTaskReminders(
     readTaskReminder,
     saveTaskReminder,
     removeTaskReminder,
+    moveTaskWithReminder,
     clearPendingTaskReminders,
     clearListTaskReminders,
     reconcileTaskReminders,
@@ -214,4 +398,5 @@ export const {
   readTaskReminder,
   saveTaskReminder,
   removeTaskReminder,
+  moveTaskWithReminder,
 } = createTaskReminders();
