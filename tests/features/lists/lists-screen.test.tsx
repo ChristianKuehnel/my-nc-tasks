@@ -236,13 +236,27 @@ describe('ListsScreen', () => {
     await fireEvent.press(screen.getByLabelText('Confirm move to Trash'));
     expect(trashList).toHaveBeenCalledWith(TASKS.url);
 
-    await fireEvent.press(screen.getByLabelText('Open Trash'));
+    expect(screen.getAllByText(/^(My lists|Shared with me|Deleted lists)$/)).toEqual([
+      screen.getByText('My lists'),
+      screen.getByText('Shared with me'),
+      screen.getByText('Deleted lists'),
+    ]);
+    await fireEvent.press(screen.getByRole('button', { name: 'Deleted lists' }));
     expect(screen.queryByText('Tasks')).toBeNull();
+    expect(screen.getByText('Deleted lists')).toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText('Restore Old list'));
     await fireEvent.press(screen.getByLabelText('Confirm restore list'));
     expect(restoreList).toHaveBeenCalledWith(trashed.url);
     await fireEvent.press(screen.getByRole('button', { name: 'Back to task lists' }));
     expect(screen.getByText('Tasks')).toBeOnTheScreen();
+  });
+
+  it('does not offer Deleted lists without server support or from a cached overview', async () => {
+    const { rerender } = await renderScreen({ trashSupported: false });
+    expect(screen.queryByRole('button', { name: 'Deleted lists' })).toBeNull();
+    mockUseLists.mockReturnValue(listsResult({ trashSupported: true, isCached: true }));
+    await rerender(<ListsScreen session={SESSION} />);
+    expect(screen.queryByRole('button', { name: 'Deleted lists' })).toBeNull();
   });
 
   it('renders labeled icon-only actions with full-sized touch targets', async () => {

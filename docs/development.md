@@ -301,12 +301,13 @@ On a dedicated Nextcloud account with calendar trash enabled, create a
 disposable task list and add a task using Nextcloud Tasks. In Expo Go, use
 the **Move to Trash** icon (outlined trash can) and confirm the list
 disappears from the active view.
-Open **Trash**, restore the list, and confirm that both the list and its
+At the bottom of the list overview, open **Deleted lists** (trash-can icon),
+restore the list, and confirm that both the list and its
 task return. Shared lists should still offer only the broken-link
 **Unsubscribe** icon. Tap it and verify the confirmation appears before
 the shared list is removed.
 
-On a server without positive calendar trash retention, **Trash** and
+On a server without positive calendar trash retention, **Deleted lists** and
 **Move to Trash** are not offered. **Delete** is a separate action with
 an irreversible confirmation. Failed trash and restore requests are not
 retried as permanent deletes.

@@ -1,3 +1,4 @@
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -164,39 +165,28 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
             )}
           </View>
         )}
-        {!lists.isCached &&
-          lists.trashSupported &&
-          (showTrash ? (
+        {!lists.isCached && lists.trashSupported && showTrash ? (
+          <>
             <TaskIconButton
               icon="back"
               label="Back to task lists"
               disabled={busy}
               onPress={() => setShowTrash(false)}
             />
-          ) : (
-            <RowButton
-              label="Trash"
-              accessibilityLabel="Open Trash"
-              disabled={busy}
-              onPress={() => {
-                lists.refresh();
-                setShowTrash(true);
-              }}
-            />
-          ))}
-
-        {!lists.isCached && lists.trashSupported && showTrash ? (
-          <Section title="Trash">
-            {lists.trashed.length === 0 && <Text style={styles.emptyText}>Trash is empty.</Text>}
-            {lists.trashed.map((calendar) => (
-              <ListRow
-                key={calendar.url}
-                name={calendar.displayName}
-                busy={busy}
-                onRestore={() => setDialog({ kind: 'restore', calendar })}
-              />
-            ))}
-          </Section>
+            <Section title="Deleted lists">
+              {lists.trashed.length === 0 && (
+                <Text style={styles.emptyText}>No deleted lists.</Text>
+              )}
+              {lists.trashed.map((calendar) => (
+                <ListRow
+                  key={calendar.url}
+                  name={calendar.displayName}
+                  busy={busy}
+                  onRestore={() => setDialog({ kind: 'restore', calendar })}
+                />
+              ))}
+            </Section>
+          </>
         ) : (
           <>
             {onOpenSmartView && (
@@ -279,6 +269,26 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
                   />
                 ))}
               </Section>
+            )}
+            {!lists.isCached && lists.trashSupported && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Deleted lists"
+                disabled={busy}
+                onPress={() => {
+                  lists.refresh();
+                  setShowTrash(true);
+                }}
+                style={({ pressed }) => [styles.deletedListsLink, pressed && styles.pressed]}
+              >
+                <MaterialCommunityIcons
+                  name="trash-can-outline"
+                  size={22}
+                  color={styles.rowButtonText.color}
+                  accessible={false}
+                />
+                <Text style={styles.rowButtonText}>Deleted lists</Text>
+              </Pressable>
             )}
           </>
         )}
@@ -994,6 +1004,13 @@ const styles = StyleSheet.create({
   rowActions: {
     flexDirection: 'row',
     gap: 2,
+  },
+  deletedListsLink: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
   },
   rowButton: {
     borderRadius: 8,
