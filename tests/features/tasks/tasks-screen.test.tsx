@@ -5,6 +5,7 @@ import { subscribeAutomaticTaskSync } from '@/features/tasks/use-automatic-task-
 import * as service from '@/services/caldav';
 import { editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
 import {
+  readTaskReminder,
   reconcileTaskReminders,
   removeTaskReminder,
   saveTaskReminder,
@@ -42,6 +43,7 @@ jest.mock('@/services/caldav', () => ({
   ...jest.requireActual('@/services/caldav'),
   listTasks: jest.fn(),
   discoverCalendars: jest.fn(),
+  moveTask: jest.fn(),
   createTask: jest.fn(),
   updateTask: jest.fn(),
   deleteTask: jest.fn(),
@@ -528,6 +530,84 @@ it('adds a subtask directly from the parent editor and refreshes the list on ret
   expect(onEditorRefresh).toHaveBeenCalled();
   expect(onBack).toHaveBeenCalled();
 });
+
+it.each([false, true])(
+  'moves only after confirmation and blocks a pending reminder (%s)',
+  async (hasReminder) => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const destination = {
+      ...calendar,
+      url: 'https://example.test/other/',
+      displayName: 'Destination',
+    };
+    jest.mocked(service.discoverCalendars).mockResolvedValue({
+      calendars: [
+        calendar,
+        destination,
+        {
+          ...destination,
+          url: 'https://example.test/readonly/',
+          displayName: 'Read only',
+          canWrite: false,
+        },
+        {
+          ...destination,
+          url: 'https://example.test/events/',
+          displayName: 'Events only',
+          isTaskList: false,
+        },
+      ],
+      principalUrl: `${session.serverUrl}/principal/`,
+      homeSetUrl: `${session.serverUrl}/home/`,
+      davRootUrl: `${session.serverUrl}/dav/`,
+      capabilities: { sharing: true },
+    });
+    jest.mocked(readTaskReminder).mockResolvedValue(hasReminder ? new Date('2027-01-01') : null);
+    const onBack = jest.fn();
+    const onEditorRefresh = jest.fn();
+    await render(
+      <TasksScreen
+        session={session}
+        calendar={calendar}
+        task={item}
+        onBack={onBack}
+        onEditorRefresh={onEditorRefresh}
+      />,
+    );
+    await fireEvent.changeText(screen.getByLabelText('Title'), 'Unsaved change');
+    expect(screen.queryByRole('button', { name: 'Move to another list' })).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText('Title'), 'Buy milk');
+    await fireEvent.press(await screen.findByRole('button', { name: 'Move to another list' }));
+    expect(screen.queryByRole('button', { name: calendar.displayName })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Read only' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Events only' })).toBeNull();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Destination' }));
+    expect(service.moveTask).not.toHaveBeenCalled();
+    const confirm = alert.mock.calls[0][2]?.find(({ text }) => text === 'Move');
+    await act(async () => confirm?.onPress?.());
+    expect(readTaskReminder).toHaveBeenCalledWith(reminderKey);
+    expect(removeTaskReminder).not.toHaveBeenCalled();
+    if (hasReminder) {
+      expect(
+        await screen.findByText('Remove this iPhone’s reminder before moving the task.'),
+      ).toBeOnTheScreen();
+      expect(service.moveTask).not.toHaveBeenCalled();
+      expect(onEditorRefresh).not.toHaveBeenCalled();
+      expect(onBack).not.toHaveBeenCalled();
+    } else {
+      expect(service.moveTask).toHaveBeenCalledWith(
+        session,
+        calendar,
+        destination,
+        item,
+        undefined,
+      );
+      expect(onEditorRefresh).toHaveBeenCalledTimes(1);
+      expect(onBack).toHaveBeenCalledTimes(1);
+    }
+  },
+);
 
 it('adds a task from the keyboard, ignores blank submissions, and reloads the list', async () => {
   jest.mocked(service.createTask).mockResolvedValue(item.url);
