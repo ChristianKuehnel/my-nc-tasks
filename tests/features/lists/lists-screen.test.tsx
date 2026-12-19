@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { useColorScheme } from 'react-native';
 
 import type { CalDAVCalendar } from '@/services/caldav/types';
 import type { SharePrincipal } from '@/services/caldav/sharing';
@@ -9,6 +11,11 @@ import { ListsScreen } from '@/features/lists/lists-screen';
 jest.mock('@/features/lists/use-lists', () => ({
   useLists: jest.fn(),
 }));
+jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => jest.fn(() => null));
+jest.mock('react-native', () => {
+  const actual = jest.requireActual('react-native');
+  return Object.defineProperty(Object.create(actual), 'useColorScheme', { value: jest.fn() });
+});
 
 const mockUseLists = useLists as jest.MockedFunction<typeof useLists>;
 
@@ -84,6 +91,7 @@ function renderScreen(overrides: Partial<UseListsResult> = {}) {
 describe('ListsScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(useColorScheme).mockReturnValue('light');
   });
 
   it('shows a loading state', async () => {
@@ -274,6 +282,24 @@ describe('ListsScreen', () => {
     for (const text of ['Rename', 'Share', 'Move to Trash', 'Unsubscribe']) {
       expect(screen.queryByText(text)).toBeNull();
     }
+  });
+
+  it('uses dark list action icons on the light overview even in system dark mode', async () => {
+    jest.mocked(useColorScheme).mockReturnValue('dark');
+    await renderScreen({ trashSupported: true, sharingSupported: true });
+    for (const name of [
+      'pencil-outline',
+      'share-variant-outline',
+      'trash-can-outline',
+      'link-off',
+    ]) {
+      expect(MaterialCommunityIcons).toHaveBeenCalledWith(
+        expect.objectContaining({ name, color: '#111827' }),
+        undefined,
+      );
+    }
+    await fireEvent.press(screen.getByRole('button', { name: 'Rename Tasks' }));
+    expect(screen.getByRole('header', { name: 'Rename list' })).toBeOnTheScreen();
   });
 
   it('refuses to offer delete for a shared list', async () => {

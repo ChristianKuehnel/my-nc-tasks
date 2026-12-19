@@ -169,6 +169,7 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
           <>
             <TaskIconButton
               icon="back"
+              appearance="light"
               label="Back to task lists"
               disabled={busy}
               onPress={() => setShowTrash(false)}
@@ -519,6 +520,7 @@ function ListRow({
           {onRename !== undefined && (
             <TaskIconButton
               icon="rename"
+              appearance="light"
               label={`Rename ${name}`}
               disabled={busy}
               onPress={onRename}
@@ -527,6 +529,7 @@ function ListRow({
           {onShare !== undefined && (
             <TaskIconButton
               icon="share"
+              appearance="light"
               label={`Share ${name}`}
               disabled={busy}
               onPress={onShare}
@@ -535,6 +538,7 @@ function ListRow({
           {onUnsubscribe !== undefined && (
             <TaskIconButton
               icon="unsubscribe"
+              appearance="light"
               label={`Unsubscribe from ${name}`}
               disabled={busy}
               onPress={onUnsubscribe}
@@ -552,6 +556,7 @@ function ListRow({
           {onTrash && (
             <TaskIconButton
               icon="trash"
+              appearance="light"
               label={`Move ${name} to Trash`}
               disabled={busy}
               onPress={onTrash}

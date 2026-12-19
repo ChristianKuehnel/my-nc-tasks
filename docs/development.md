@@ -125,6 +125,9 @@ loading, finds no lists, or reports an error.
 Once the lists load, create a uniquely named test list and confirm it
 appears without leaving the screen.
 Tap an active list name to open its tasks (Phase 2.6).
+With iOS Dark Mode on, check that the pencil, share, and trash icons are
+visible on the light list overview. Tap the pencil next to an owned list
+and check that the **Rename list** dialog opens.
 
 ### Phase 2.6: task screen on iPhone
 
