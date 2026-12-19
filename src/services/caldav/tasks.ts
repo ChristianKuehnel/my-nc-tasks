@@ -420,22 +420,23 @@ export async function updateTaskRecurrence(
 }
 
 /** Read the current list and bind the requested operation to the caller's revision. */
-async function hierarchySnapshot(
+async function taskSnapshot(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
   task: DavTask,
   deps: MutationDeps,
+  scope: 'single' | 'resource' = 'single',
 ) {
   requireAccess(calendar, true);
   const url = taskUrl(calendar, task.url);
   const etag = strongEtag(task.etag);
-  assertSingleTask(task.resource.serialize());
+  if (scope === 'single') assertSingleTask(task.resource.serialize());
   const tasks = await listTasks(credentials, calendar, deps);
   const current = tasks.find((item) => item.url === url);
   if (!current || current.etag !== etag) {
     throw new CalDAVError('conflict', 'The task has changed. Refresh and try again.');
   }
-  assertSingleTask(current.resource.serialize());
+  if (scope === 'single') assertSingleTask(current.resource.serialize());
   return { current, tasks, etag };
 }
 
@@ -477,7 +478,7 @@ export async function createSubtask(
   input: { uid: string; summary: string; at: Date },
   deps: MutationDeps = {},
 ): Promise<string> {
-  const { current, tasks } = await hierarchySnapshot(credentials, calendar, parent, deps);
+  const { current, tasks } = await taskSnapshot(credentials, calendar, parent, deps);
   const [parentUid] = taskUids(current);
   validateParentChain(tasks, input.uid, parentUid);
   if (tasks.some((task) => taskUids(task).includes(input.uid))) {
@@ -504,7 +505,7 @@ export async function setTaskParent(
   parentUid: string | null,
   deps: MutationDeps = {},
 ): Promise<void> {
-  const { current, tasks, etag } = await hierarchySnapshot(credentials, calendar, task, deps);
+  const { current, tasks, etag } = await taskSnapshot(credentials, calendar, task, deps);
   const [childUid] = taskUids(current);
   validateParentChain(tasks, childUid, parentUid);
   const { status } = await webdavRequest({
@@ -542,10 +543,11 @@ export async function moveTask(
   ) {
     throw new CalDAVError('bad_request', 'Choose a different list on this server.');
   }
-  const { current, tasks, etag } = await hierarchySnapshot(credentials, source, task, deps);
+  // MOVE relocates the entire resource without editing its VTODO instances.
+  const { current, tasks, etag } = await taskSnapshot(credentials, source, task, deps, 'resource');
   const [uid] = taskUids(current);
   if (
-    current.resource.occurrences[0].relationships.length > 0 ||
+    current.resource.occurrences.some(({ relationships }) => relationships.length > 0) ||
     tasks.some(({ resource }) =>
       resource.occurrences.some(({ relationships }) =>
         relationships.some((relation) => relation.uid === uid),

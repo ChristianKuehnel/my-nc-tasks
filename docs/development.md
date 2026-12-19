@@ -190,6 +190,9 @@ contain it once with its original fields. Try the same with a pending
 iPhone reminder and verify the move is blocked and the reminder remains.
 The editor should stay writable. Remove the reminder and confirm the move
 again without leaving the editor (#161).
+For a repeating task (#164), move the entire series the same way. In the
+destination, check that its repeat rule still matches the source; if the
+series has an exception, verify the exception still belongs to it.
 
 ### Phase 2.7: smart views on iPhone
 

@@ -374,9 +374,10 @@ offers **Move to another list** when its fields are saved and the task
 has no queued changes. It discovers other readable, writable task lists
 and requires confirmation before moving. A task with a pending local
 iPhone reminder cannot move until the reminder is removed because it is
-keyed to the original task URL. Moves accept
-only non-recurring tasks with no outgoing links or incoming links visible
-in the source list. This avoids splitting known relationships. Moves of
+keyed to the original task URL. Moves accept an entire task resource,
+including recurring series with exceptions, with no outgoing links on
+any occurrence or incoming links visible in the source list. They never
+rewrite a recurrence or move a single occurrence. Moves of
 entire subtrees, cross-list link discovery, and reminder migration are out of
 scope. Destination UID collisions are checked before the move; the
 server is authoritative for concurrent writes and permissions.
@@ -410,7 +411,7 @@ first; completed tasks sit below a separator with a count and are collapsed by d
 Completed titles are
 struck through. A swipe or the row's menu reveals Delete. Writes reload server state.
 An error blocks further mutations until refresh, avoiding retries with
-an old ETag. Cross-list moves remain a service API.
+an old ETag.
 
 ## Smart views and sorting (Phase 2.7)
 

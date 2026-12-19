@@ -281,6 +281,7 @@ release authorization.
   - **Direct subtask creation (#100):** create a linked child from its parent editor.
   - **Indent/outdent shortcuts (#102):** swipe right or use the row menu. Drag-and-drop and cross-list subtree moves are follow-ups.
   - **Move between lists (#159):** choose a writable destination from the editor for an eligible saved task; use the existing conditional MOVE and preserve any pending iPhone reminder by blocking the move.
+  - **Move repeating tasks (#164):** move the entire unlinked VTODO resource, keeping its repeat rule and any exceptions intact.
 - **PR 2.5 — Recurrence:** edit recurrence where safely supported; preserve unsupported rules, avoid corrupting existing series.
 - **PR 2.6 — Reminders-inspired list/task UI:** accessible navigation, quick add, editor, completion/swipe actions, light/dark themes; do not copy Apple assets.
   - **Compact editor header (#143):** group the back chevron and save checkmark by the editor title; keep list refresh on the list screen.
