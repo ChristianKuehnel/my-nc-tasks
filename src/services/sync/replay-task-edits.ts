@@ -1,13 +1,44 @@
 import { discoverCalendars } from '@/services/caldav/discovery';
 import { CalDAVError } from '@/services/caldav/http';
 import type { MutationDeps } from '@/services/caldav/mutations';
-import { putPreparedTaskCreation, putPreparedTaskEdit } from '@/services/caldav/tasks';
-import type { CalDAVCredentials } from '@/services/caldav/types';
-import { taskEditQueue } from '@/services/storage/task-edit-queue';
+import { putPreparedTaskCreation, putPreparedTaskEdit, readTask } from '@/services/caldav/tasks';
+import type { CalDAVCalendar, CalDAVCredentials } from '@/services/caldav/types';
+import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
 
 export type ReplayResult =
   | { status: 'complete'; applied: number }
   | { status: 'conflict' | 'failed'; applied: number; pendingId: number; error: unknown };
+
+async function applyQueuedWrite(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  edit: QueuedTaskEdit,
+  deps: MutationDeps,
+  signal?: AbortSignal,
+) {
+  try {
+    if (edit.baseEtag === null) await putPreparedTaskCreation(credentials, calendar, edit, deps);
+    else
+      await putPreparedTaskEdit(credentials, calendar, { ...edit, baseEtag: edit.baseEtag }, deps);
+  } catch (error) {
+    if (!(error instanceof CalDAVError) || error.status !== 412) throw error;
+
+    // The earlier PUT may have succeeded before its response was lost.
+    // Read back the entire resource without retrying against a new ETag.
+    try {
+      const current = await readTask(credentials, calendar, edit.taskUrl, { ...deps, signal });
+      if (current.resource.serialize() === edit.payload) return;
+    } catch (readError) {
+      if (
+        !(readError instanceof CalDAVError) ||
+        (readError.code !== 'not_found' && readError.code !== 'forbidden')
+      ) {
+        throw readError;
+      }
+    }
+    throw error;
+  }
+}
 
 /** Replay the same conditional writes for both manual and automatic sync. */
 export function createTaskEditReplayer(
@@ -54,15 +85,7 @@ export function createTaskEditReplayer(
           const calendar = byUrl.get(edit.listUrl);
           if (!calendar)
             throw new CalDAVError('not_found', 'The queued edit’s list is unavailable.');
-          if (edit.baseEtag === null)
-            await putPreparedTaskCreation(credentials, calendar, edit, deps);
-          else
-            await putPreparedTaskEdit(
-              credentials,
-              calendar,
-              { ...edit, baseEtag: edit.baseEtag },
-              deps,
-            );
+          await applyQueuedWrite(credentials, calendar, edit, deps, signal);
         } catch (error) {
           const conflict =
             error instanceof CalDAVError &&
@@ -70,8 +93,8 @@ export function createTaskEditReplayer(
           if (conflict) await queue.markConflict(credentials, edit.id);
           return { status: conflict ? 'conflict' : 'failed', applied, pendingId: edit.id, error };
         }
-        // If this fails after PUT, the next replay still uses the original
-        // If-Match. A resulting conflict is retained for explicit resolution.
+        // If acknowledgement fails, replay still uses the original precondition
+        // and can acknowledge only after a confirmed write or exact read-back.
         try {
           await queue.acknowledge(credentials, edit.id);
         } catch (error) {

@@ -486,11 +486,14 @@ The queue stores basic task edits by server/account in SQLite, independent
 of the read cache. Each entry contains the exact edited VTODO and the
 strong ETag of the original body. Only one edit per task can be pending.
 Replay verifies the list is still writable, then sends the original
-`If-Match` in insertion order. Only a confirmed write removes its entry.
+`If-Match` in insertion order. Only a confirmed write or an exact
+read-back removes its entry.
 A conflict or unconfirmed write stops replay and leaves the pending
 payload intact; replay never substitutes a newer ETag or retries
-unconditionally. A crash between a server write and local acknowledgement
-can surface as a conflict on a later replay.
+unconditionally. If replay gets HTTP 412, it reads the same resource once.
+An exact full payload match confirms the intended state without another
+write. A changed payload, including unknown properties or a server rewrite,
+remains a conflict. A transient read-back failure keeps the entry retryable.
 
 Basic editor fields can be saved to the queue when a cached task has a
 strong original revision and the last known list permission allowed
@@ -510,8 +513,8 @@ Offline creation in a previously loaded writable list adds the exact
 VTODO to the same queue with a stable task URL and no base ETag. Replay
 checks current permissions and uses `If-None-Match: *`, never replacing
 an existing resource. An ambiguous online create queues the same UID;
-if the original PUT succeeded, a conflict can appear on replay rather
-than creating a duplicate. Completion and reopening of supported cached
+if the original PUT succeeded, the same exact read-back check can confirm it
+without creating a duplicate. Completion and reopening of supported cached
 tasks use the same revision-safe edit queue. The list shows queued
 completion until sync or a conflict without replacing the cached server
 body; a newer server revision takes precedence in the list. Pending
