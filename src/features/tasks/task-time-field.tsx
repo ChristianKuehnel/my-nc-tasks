@@ -17,7 +17,7 @@ function fromPicker(date: Date, template: TaskTime): TaskTime {
   return { ...template, value: iso.slice(0, 19) };
 }
 
-function localDay() {
+export function localDay() {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
@@ -62,7 +62,7 @@ export function TaskTimeField({
   busy,
   onChange,
 }: {
-  label: 'Start' | 'Due';
+  label: 'Start' | 'Due' | 'Repeat start';
   value: TaskTime | null;
   other: TaskTime | null;
   busy: boolean;

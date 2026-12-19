@@ -61,9 +61,25 @@ describe('task recurrence', () => {
       /invalid/i,
     );
     const source = task().replace('DTSTART;VALUE=DATE:20261126\r\n', '');
-    expect(readTaskRecurrence(source)).toEqual({ kind: 'unavailable' });
+    expect(readTaskRecurrence(source)).toEqual({ kind: 'none', needsStart: true });
     expect(() => editTaskRecurrence(source, { frequency: 'MONTHLY', interval: 1 })).toThrow(
       /start/i,
+    );
+  });
+
+  it('only adds the supplied start on creation and preserves the existing due date', () => {
+    const source = task('DUE;VALUE=DATE:20261128').replace('DTSTART;VALUE=DATE:20261126\r\n', '');
+    const rule = { frequency: 'WEEKLY', interval: 1 } as const;
+    const start = { kind: 'date', value: '2026-11-25' } as const;
+    expect(editTaskRecurrence(source, null, start)).toBe(source);
+
+    const updated = editTaskRecurrence(source, rule, start);
+    expect(updated).toContain('DUE;VALUE=DATE:20261128\r\nX-EXTENSION;X-FLAG=YES: keep this');
+    expect(parseVTodoResource(updated).occurrences[0].start).toEqual(start);
+    expect(readTaskRecurrence(updated)).toEqual({ kind: 'simple', rule });
+    expect(editTaskRecurrence(updated, rule, { ...start, value: '2026-11-26' })).toBe(updated);
+    expect(() => editTaskRecurrence(source, rule, { ...start, value: '2026-11-28' })).toThrow(
+      'Due must be after start',
     );
   });
 
@@ -88,12 +104,22 @@ describe('task recurrence', () => {
     const item = {
       url: `${calendar.url}task.ics`,
       etag: '"one"',
-      resource: parseVTodoResource(task()),
+      resource: parseVTodoResource(task().replace('DTSTART;VALUE=DATE:20261126\r\n', '')),
     };
     const fetchImpl = jest.fn().mockResolvedValue(new Response(null, { status: 412 }));
     const rule = { frequency: 'MONTHLY', interval: 1 } as const;
     await expect(
-      updateTaskRecurrence(credentials, calendar, item, rule, { fetchImpl }),
+      updateTaskRecurrence(
+        credentials,
+        calendar,
+        item,
+        rule,
+        { fetchImpl },
+        {
+          kind: 'date',
+          value: '2026-11-26',
+        },
+      ),
     ).rejects.toMatchObject({ code: 'conflict' });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(fetchImpl).toHaveBeenCalledWith(
@@ -104,6 +130,7 @@ describe('task recurrence', () => {
         body: expect.stringContaining('RRULE:FREQ=MONTHLY;INTERVAL=1'),
       }),
     );
+    expect(fetchImpl.mock.calls[0][1].body).toContain('DTSTART;VALUE=DATE:20261126');
     const advanced = { ...item, resource: parseVTodoResource(task('RRULE:FREQ=DAILY;COUNT=4')) };
     await expect(
       updateTaskRecurrence(credentials, calendar, advanced, rule, { fetchImpl }),

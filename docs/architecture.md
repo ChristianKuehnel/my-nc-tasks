@@ -386,7 +386,10 @@ server is authoritative for concurrent writes and permissions.
 
 With a valid `DTSTART`, one VTODO can add, replace, or remove a simple
 daily, weekly, monthly, or yearly `RRULE` with interval 1–999. Recurrence
-changes use the task's captured strong ETag and replace only the rule.
+changes use the task's captured strong ETag. If an otherwise eligible task
+has no start, **Repeat options** prefills an editable start with today on
+the device and sends the new `DTSTART` and rule in the same conditional
+write. With an existing start, only the rule changes.
 Rules with extra fields (including `COUNT`, `UNTIL`, and `BYDAY`),
 parameterized or duplicate rules, recurrence dates, and exception
 instances stay read-only and are preserved verbatim. The service does not
