@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { discoverCalendars } from '@/services/caldav/discovery';
 import { CalDAVError } from '@/services/caldav/http';
 import type { MutationDeps } from '@/services/caldav/mutations';
@@ -6,9 +7,11 @@ import {
   putPreparedTaskEdit,
   readTask,
   replayTaskDeletion,
+  replayTaskMove,
 } from '@/services/caldav/tasks';
 import type { CalDAVCalendar, CalDAVCredentials } from '@/services/caldav/types';
 import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
+import type { moveTaskWithReminder } from '@/services/notifications/task-reminders';
 
 export type ReplayResult =
   | { status: 'complete'; applied: number }
@@ -17,7 +20,7 @@ export type ReplayResult =
 async function applyQueuedWrite(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
-  edit: QueuedTaskEdit,
+  edit: Exclude<QueuedTaskEdit, { kind: 'task-move' }>,
   deps: MutationDeps,
   signal?: AbortSignal,
 ) {
@@ -53,6 +56,7 @@ async function applyQueuedWrite(
 export function createTaskEditReplayer(
   queue: Pick<typeof taskEditQueue, 'first' | 'acknowledge' | 'markConflict'>,
   deps: MutationDeps = {},
+  withMoveReminder?: typeof moveTaskWithReminder,
 ) {
   const running = new Set<string>();
 
@@ -94,11 +98,43 @@ export function createTaskEditReplayer(
           const calendar = byUrl.get(edit.listUrl);
           if (!calendar)
             throw new CalDAVError('not_found', 'The queued edit’s list is unavailable.');
-          await applyQueuedWrite(credentials, calendar, edit, deps, signal);
+          if (edit.kind === 'task-move') {
+            const destination = byUrl.get(edit.destinationListUrl);
+            if (!destination) {
+              throw new CalDAVError('not_found', 'The saved destination is unavailable.');
+            }
+            const move = edit;
+            if (withMoveReminder) {
+              await withMoveReminder(
+                {
+                  serverUrl: credentials.serverUrl,
+                  loginName: credentials.loginName,
+                  listUrl: calendar.url,
+                  taskUrl: move.taskUrl,
+                },
+                destination.url,
+                (prepare) =>
+                  replayTaskMove(
+                    credentials,
+                    calendar,
+                    destination,
+                    move,
+                    { ...deps, signal },
+                    (url, task) => prepare(url, task.resource.serialize()),
+                  ),
+              );
+            } else {
+              await replayTaskMove(credentials, calendar, destination, move, { ...deps, signal });
+            }
+          } else {
+            await applyQueuedWrite(credentials, calendar, edit, deps, signal);
+          }
         } catch (error) {
           const conflict =
             error instanceof CalDAVError &&
-            ['conflict', 'not_found', 'forbidden'].includes(error.code);
+            (['conflict', 'not_found', 'forbidden'].includes(error.code) ||
+              (edit.kind === 'task-move' &&
+                (error.code === 'bad_request' || [405, 409, 501].includes(error.status ?? 0))));
           if (conflict) await queue.markConflict(credentials, edit.id);
           return { status: conflict ? 'conflict' : 'failed', applied, pendingId: edit.id, error };
         }
@@ -119,7 +155,14 @@ export function createTaskEditReplayer(
   };
 }
 
-const replay = createTaskEditReplayer(taskEditQueue);
+const replay = createTaskEditReplayer(
+  taskEditQueue,
+  {},
+  Platform.OS === 'ios'
+    ? async (...args) =>
+        (await import('@/services/notifications/task-reminders')).moveTaskWithReminder(...args)
+    : undefined,
+);
 const inFlight = new Map<string, Promise<ReplayResult>>();
 
 export function replayTaskEdits(credentials: CalDAVCredentials, signal?: AbortSignal) {

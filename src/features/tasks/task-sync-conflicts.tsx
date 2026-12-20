@@ -59,17 +59,25 @@ export function TaskSyncConflicts({
       {conflicts.map((edit) => {
         const entry = readPendingTaskResource(edit)?.occurrences[0];
         const deletion = edit.kind === 'task-delete';
+        const move = edit.kind === 'task-move';
+        const discard = deletion
+          ? 'Discard deletion request'
+          : move
+            ? 'Discard move request'
+            : 'Discard local edit';
         return (
           <View key={edit.id} style={{ gap: 4, backgroundColor: colors.surface, padding: 8 }}>
             <Text style={{ color: colors.text }}>{entry?.summary || 'Untitled task'}</Text>
             <Text style={{ color: colors.error }}>
               {deletion
                 ? 'Conflict · Could not delete this task safely. Check the current task and its subtasks.'
-                : edit.baseEtag === null
-                  ? 'Conflict · Could not create this task without risking an overwrite. Your new task is still saved here.'
-                  : 'Conflict · The server task changed or is no longer writable. Your edit is still saved here.'}
+                : move
+                  ? 'Conflict · Could not move this task safely. Check the source task and destination list.'
+                  : edit.baseEtag === null
+                    ? 'Conflict · Could not create this task without risking an overwrite. Your new task is still saved here.'
+                    : 'Conflict · The server task changed or is no longer writable. Your edit is still saved here.'}
             </Text>
-            {entry && edit.baseEtag !== null && !deletion && (
+            {entry && edit.kind === 'basic-task-edit' && (
               <Text style={{ color: colors.text }}>
                 Status: {entry.completed ? 'Completed' : 'Open'}
               </Text>
@@ -91,10 +99,10 @@ export function TaskSyncConflicts({
             )}
             <TaskButton
               disabled={busy}
-              label={deletion ? 'Discard deletion request' : 'Discard local edit'}
+              label={discard}
               onPress={() =>
                 Alert.alert(
-                  deletion ? 'Discard deletion request?' : 'Discard local edit?',
+                  `${discard}?`,
                   'This removes the saved change from this device without changing Nextcloud.',
                   [
                     { text: 'Cancel', style: 'cancel' },

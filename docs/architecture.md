@@ -369,7 +369,7 @@ their section. A nested task can show both **Indent** and **Outdent**.
 as the picker and keep descendants attached to the moved task.
 
 Cross-list moves use one same-server WebDAV `MOVE`, with `If-Match` and
-`Overwrite: F`; there is no copy/delete fallback. The online task editor
+`Overwrite: F`; there is no copy/delete fallback. The task editor
 offers **Move to another list** when its fields are saved and the task
 has no queued changes. It discovers other readable, writable task lists
 and requires confirmation before moving. A pending iPhone reminder keeps
@@ -385,6 +385,18 @@ rewrite a recurrence or move a single occurrence. Moves of
 entire subtrees and cross-list link discovery are out of
 scope. Destination UID collisions are checked before the move; the
 server is authoritative for concurrent writes and permissions.
+
+An eligible saved task can also move while offline (#166) using another
+known writable task list from the cached list overview. The durable queue
+reserves both URLs, keeps the original revision and payload, and shows
+the task in the destination while hiding the matching source row. The
+destination preview cannot be edited until synchronization confirms the
+move. Replay checks both lists, current permissions, links, and collisions
+before the conditional MOVE. When the source is missing, a complete
+destination read must contain the exact queued payload at the intended URL
+before the app acknowledges it as a previously applied move. Otherwise
+the app keeps a conflict. The iPhone reminder stays associated with the
+source until the move is confirmed.
 
 ## Task recurrence (Phase 2.5)
 

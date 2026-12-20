@@ -427,18 +427,17 @@ async function taskSnapshot(
   calendar: CalDAVCalendar,
   task: DavTask,
   deps: MutationDeps,
-  scope: 'single' | 'resource' = 'single',
 ) {
   requireAccess(calendar, true);
   const url = taskUrl(calendar, task.url);
   const etag = strongEtag(task.etag);
-  if (scope === 'single') assertSingleTask(task.resource.serialize());
+  assertSingleTask(task.resource.serialize());
   const tasks = await listTasks(credentials, calendar, deps);
   const current = tasks.find((item) => item.url === url);
   if (!current || current.etag !== etag) {
     throw new CalDAVError('conflict', 'The task has changed. Refresh and try again.');
   }
-  if (scope === 'single') assertSingleTask(current.resource.serialize());
+  assertSingleTask(current.resource.serialize());
   return { current, tasks, etag };
 }
 
@@ -531,13 +530,29 @@ export async function moveTask(
   deps: MutationDeps = {},
   beforeMove?: (destinationUrl: string, current: DavTask) => Promise<void>,
 ): Promise<string> {
+  const move = prepareTaskMove(credentials, source, destination, task);
+  return applyTaskMove(credentials, source, destination, move, deps, beforeMove);
+}
+
+export interface PreparedTaskMove extends PreparedTaskEdit {
+  destinationListUrl: string;
+  destinationTaskUrl: string;
+}
+
+export function prepareTaskMove(
+  account: Pick<CalDAVCredentials, 'serverUrl'>,
+  source: CalDAVCalendar,
+  destination: CalDAVCalendar,
+  task: DavTask,
+): PreparedTaskMove {
+  requireAccess(source, true);
   requireAccess(destination, true);
   requireAccess(destination);
   const from = new URL(source.url);
   const to = new URL(destination.url);
   if (
     from.origin !== to.origin ||
-    to.origin !== new URL(credentials.serverUrl).origin ||
+    to.origin !== new URL(account.serverUrl).origin ||
     from.pathname.replace(/\/?$/, '/') === to.pathname.replace(/\/?$/, '/') ||
     to.username ||
     to.password ||
@@ -546,8 +561,67 @@ export async function moveTask(
   ) {
     throw new CalDAVError('bad_request', 'Choose a different list on this server.');
   }
-  // MOVE relocates the entire resource without editing its VTODO instances.
-  const { current, tasks, etag } = await taskSnapshot(credentials, source, task, deps, 'resource');
+  const url = taskUrl(source, task.url);
+  if (task.resource.occurrences.some(({ relationships }) => relationships.length > 0)) {
+    throw new CalDAVError(
+      'bad_request',
+      'This task has relationships. Unlink them before moving it.',
+    );
+  }
+  return {
+    taskUrl: url,
+    baseEtag: strongEtag(task.etag),
+    payload: task.resource.serialize(),
+    destinationListUrl: destination.url,
+    destinationTaskUrl: taskUrl(destination, `./${new URL(url).pathname.split('/').pop()}`),
+  };
+}
+
+export function replayTaskMove(
+  credentials: CalDAVCredentials,
+  source: CalDAVCalendar,
+  destination: CalDAVCalendar,
+  move: PreparedTaskMove,
+  deps: TaskReadDeps,
+  beforeMove?: (destinationUrl: string, current: DavTask) => Promise<void>,
+) {
+  const prepared = prepareTaskMove(credentials, source, destination, {
+    url: move.taskUrl,
+    etag: move.baseEtag,
+    resource: parseVTodoResource(move.payload),
+  });
+  if (
+    prepared.destinationTaskUrl !== move.destinationTaskUrl ||
+    prepared.destinationListUrl !== move.destinationListUrl
+  ) {
+    throw new CalDAVError('conflict', 'The saved destination no longer matches.');
+  }
+  return applyTaskMove(credentials, source, destination, prepared, deps, beforeMove, true);
+}
+
+async function applyTaskMove(
+  credentials: CalDAVCredentials,
+  source: CalDAVCalendar,
+  destination: CalDAVCalendar,
+  move: PreparedTaskMove,
+  deps: TaskReadDeps,
+  beforeMove?: (destinationUrl: string, current: DavTask) => Promise<void>,
+  replay = false,
+) {
+  const { taskUrl: url, baseEtag: etag, destinationTaskUrl: newUrl } = move;
+  const tasks = await listTasks(credentials, source, deps);
+  const current = tasks.find((item) => item.url === url);
+  if (!current && replay) {
+    const destinationTasks = await listTasks(credentials, destination, deps);
+    if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Sync was interrupted.');
+    const confirmed = destinationTasks.some(
+      (item) => item.url === newUrl && item.resource.serialize() === move.payload,
+    );
+    if (confirmed) return newUrl;
+  }
+  if (!current || current.etag !== etag) {
+    throw new CalDAVError('conflict', 'The task has changed. Refresh and try again.');
+  }
   const [uid] = taskUids(current);
   if (
     current.resource.occurrences.some(({ relationships }) => relationships.length > 0) ||
@@ -558,19 +632,20 @@ export async function moveTask(
     )
   ) {
     throw new CalDAVError(
-      'bad_request',
+      replay ? 'conflict' : 'bad_request',
       'This task has relationships. Unlink them before moving it.',
     );
   }
-  if (
-    (await listTasks(credentials, destination, deps)).some((item) => taskUids(item).includes(uid))
-  ) {
-    throw new CalDAVError('conflict', 'The destination already has a task with this UID.');
+  const destinationTasks = await listTasks(credentials, destination, deps);
+  if (destinationTasks.some((item) => item.url === newUrl || taskUids(item).includes(uid))) {
+    throw new CalDAVError('conflict', 'A task already occupies this destination.');
   }
-  const newUrl = taskUrl(destination, `./${new URL(current.url).pathname.split('/').pop()}`);
+  if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Sync was interrupted.');
   await beforeMove?.(newUrl, current);
+  if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Sync was interrupted.');
   const { status } = await webdavRequest({
-    ...deps,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.timeoutMs,
     credentials,
     method: 'MOVE',
     url: current.url,

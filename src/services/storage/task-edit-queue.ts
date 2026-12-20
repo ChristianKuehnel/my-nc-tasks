@@ -3,8 +3,10 @@ import {
   prepareTaskCreation,
   prepareTaskDeletion,
   prepareTaskEdit,
+  prepareTaskMove,
   type DavTask,
   type PreparedTaskEdit,
+  type PreparedTaskMove,
 } from '@/services/caldav/tasks';
 import type { CalDAVCalendar, CalDAVCredentials } from '@/services/caldav/types';
 import { parseVTodoResource, type BasicTaskChange } from '@/services/caldav/vtodo';
@@ -22,16 +24,27 @@ export type QueuedTaskEdit = Omit<PreparedTaskEdit, 'baseEtag'> & {
   listUrl: string;
   conflicted: 0 | 1;
 } & (
-    | { kind: typeof CREATE; baseEtag: null }
-    | { kind: typeof EDIT | typeof DELETE; baseEtag: string }
+    | ({ kind: typeof MOVE } & Pick<
+        PreparedTaskMove,
+        'baseEtag' | 'destinationListUrl' | 'destinationTaskUrl'
+      >)
+    | ((
+        | { kind: typeof CREATE; baseEtag: null }
+        | { kind: typeof EDIT | typeof DELETE; baseEtag: string }
+      ) & {
+        destinationListUrl?: null;
+        destinationTaskUrl?: null;
+      })
   );
 
 const EDIT = 'basic-task-edit';
 const CREATE = 'task-create';
 const DELETE = 'task-delete';
-const KINDS = `('${EDIT}', '${CREATE}', '${DELETE}')`;
+const MOVE = 'task-move';
+const KINDS = `('${EDIT}', '${CREATE}', '${DELETE}', '${MOVE}')`;
 const COLUMNS = `p.id, p.kind, p.list_url AS listUrl, p.task_url AS taskUrl, p.base_etag AS baseEtag,
-                 p.payload, p.conflicted`;
+                 p.payload, p.conflicted, p.destination_list_url AS destinationListUrl,
+                 p.destination_task_url AS destinationTaskUrl`;
 const FROM = `
                 FROM pending_operations p JOIN accounts a ON a.id = p.account_id
                 WHERE a.server_url = ? AND a.login_name = ? AND p.kind IN ${KINDS}
@@ -43,7 +56,10 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
     account: Account,
     calendar: CalDAVCalendar,
     kind: QueuedTaskEdit['kind'],
-    edit: Pick<QueuedTaskEdit, 'taskUrl' | 'baseEtag' | 'payload'>,
+    edit: Pick<
+      QueuedTaskEdit,
+      'taskUrl' | 'baseEtag' | 'payload' | 'destinationListUrl' | 'destinationTaskUrl'
+    >,
   ) {
     if (new URL(calendar.url).origin !== new URL(account.serverUrl).origin) {
       throw new CalDAVError('bad_request', 'This list does not belong to the configured server.');
@@ -59,12 +75,14 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
     // against the same server revision while an earlier payload is pending.
     const result = await db.runAsync(
       `INSERT INTO pending_operations
-           (account_id, list_url, task_url, kind, base_etag, payload, enqueued_at)
-         SELECT a.id, ?, ?, ?, ?, ?, ? FROM accounts a
+           (account_id, list_url, task_url, kind, base_etag, payload, enqueued_at,
+            destination_list_url, destination_task_url)
+         SELECT a.id, ?, ?, ?, ?, ?, ?, ?, ? FROM accounts a
          WHERE a.server_url = ? AND a.login_name = ?
            AND NOT EXISTS (
              SELECT 1 FROM pending_operations p
-             WHERE p.account_id = a.id AND p.task_url = ? AND p.kind IN ${KINDS}
+              WHERE p.account_id = a.id AND p.kind IN ${KINDS}
+                AND (p.task_url IN (?, ?) OR p.destination_task_url IN (?, ?))
            )`,
       calendar.url,
       edit.taskUrl,
@@ -72,9 +90,14 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
       edit.baseEtag,
       edit.payload,
       Date.now(),
+      edit.destinationListUrl ?? null,
+      edit.destinationTaskUrl ?? null,
       account.serverUrl,
       account.loginName,
       edit.taskUrl,
+      edit.destinationTaskUrl ?? null,
+      edit.taskUrl,
+      edit.destinationTaskUrl ?? null,
     );
     if (result.changes !== 1) {
       throw new CalDAVError('conflict', 'This task already has a queued edit.');
@@ -116,6 +139,15 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
       await insert(account, calendar, DELETE, prepareTaskDeletion(calendar, task));
     },
 
+    async enqueueMove(
+      account: Account,
+      source: CalDAVCalendar,
+      destination: CalDAVCalendar,
+      task: DavTask,
+    ) {
+      await insert(account, source, MOVE, prepareTaskMove(account, source, destination, task));
+    },
+
     async first(account: Account): Promise<QueuedTaskEdit | null> {
       const row = await (
         await open()
@@ -124,7 +156,12 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
         account.serverUrl,
         account.loginName,
       );
-      if (row && (!row.payload || (row.kind === CREATE ? row.baseEtag !== null : !row.baseEtag))) {
+      if (
+        row &&
+        (!row.payload ||
+          (row.kind === CREATE ? row.baseEtag !== null : !row.baseEtag) ||
+          (row.kind === MOVE && (!row.destinationListUrl || !row.destinationTaskUrl)))
+      ) {
         throw new Error('A queued task edit is missing its revision or payload.');
       }
       return row;

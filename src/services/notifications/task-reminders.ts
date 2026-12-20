@@ -221,9 +221,12 @@ export function createTaskReminders(
       const sourceId = await identifier(source);
       let staged: ReminderBinding | undefined;
       let previous: ReminderBinding | undefined;
+      let prepared = false;
+      let movedUrl: string;
 
       try {
-        await moveTask(async (destinationUrl, payload) => {
+        movedUrl = await moveTask(async (destinationUrl, payload) => {
+          prepared = true;
           const pending = await notifications.getAllScheduledNotificationsAsync();
           const saved = await getBindings(pending);
           const request = pending.find((item) => taskId(item, saved) === sourceId);
@@ -262,14 +265,23 @@ export function createTaskReminders(
         throw error;
       }
 
-      if (staged?.move) {
-        try {
-          await bindings.put(movedBinding(staged, staged.move));
-        } catch {
-          // The server move succeeded. The journal and original timer are
-          // still present; complete snapshots can recover the association.
-          return false;
+      try {
+        // A replay can confirm the old MOVE without sending another request.
+        if (!prepared) {
+          const pending = await notifications.getAllScheduledNotificationsAsync();
+          const saved = await getBindings(pending);
+          const destinationId = await identifier({ ...source, taskUrl: movedUrl });
+          staged = [...saved.values()].find(
+            (binding) => binding.taskId === sourceId && binding.move?.taskId === destinationId,
+          );
         }
+        if (staged?.move) {
+          await bindings.put(movedBinding(staged, staged.move));
+        }
+      } catch {
+        // The server move succeeded. The journal and original timer are
+        // still present; complete snapshots can recover the association.
+        return false;
       }
       return true;
     });

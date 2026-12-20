@@ -34,8 +34,17 @@ const task = {
   resource: parseVTodoResource(source),
 };
 const second = { ...task, url: `${calendar.url}second.ics` };
+const destination = { ...calendar, url: `${account.serverUrl}/other/`, displayName: 'Destination' };
+const movedUrl = `${destination.url}first.ics`;
 const change = { summary: 'Updated' };
 const discover = jest.mocked(discoverCalendars);
+const discovered = {
+  calendars: [calendar],
+  principalUrl: `${account.serverUrl}/principal/`,
+  homeSetUrl: `${account.serverUrl}/home/`,
+  davRootUrl: `${account.serverUrl}/dav/`,
+  capabilities: { sharing: false },
+};
 
 function adapter(sqlite: DatabaseSync) {
   return {
@@ -68,13 +77,7 @@ async function open() {
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'task-edit-queue-'));
   await open();
-  discover.mockReset().mockResolvedValue({
-    calendars: [calendar],
-    principalUrl: `${account.serverUrl}/principal/`,
-    homeSetUrl: `${account.serverUrl}/home/`,
-    davRootUrl: `${account.serverUrl}/dav/`,
-    capabilities: { sharing: false },
-  });
+  discover.mockReset().mockResolvedValue(discovered);
 });
 
 afterEach(() => {
@@ -378,7 +381,7 @@ it('drains confirmed edits without touching another account’s queue', async ()
   expect(discover).toHaveBeenCalledTimes(1);
 });
 
-function deletionSnapshot(...entries: { url: string; etag: string; source: string }[]) {
+function taskSnapshot(...entries: { url: string; etag: string; source: string }[]) {
   const body = entries
     .map(
       ({ url, etag, source: body }) => `
@@ -406,7 +409,7 @@ it('persists queued deletion and replays it with the original conditional revisi
   });
   const fetchImpl = jest
     .fn()
-    .mockResolvedValueOnce(deletionSnapshot({ url: task.url, etag: task.etag, source }))
+    .mockResolvedValueOnce(taskSnapshot({ url: task.url, etag: task.etag, source }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
   await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toEqual({
     status: 'complete',
@@ -438,7 +441,7 @@ it.each(['changed revision', 'new subtask', 'already absent'] as const)(
       });
     }
     const absent = state === 'already absent';
-    const fetchImpl = jest.fn().mockResolvedValueOnce(deletionSnapshot(...(absent ? [] : entries)));
+    const fetchImpl = jest.fn().mockResolvedValueOnce(taskSnapshot(...(absent ? [] : entries)));
     await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject(
       absent ? { status: 'complete', applied: 1 } : { status: 'conflict', applied: 0 },
     );
@@ -449,5 +452,95 @@ it.each(['changed revision', 'new subtask', 'already absent'] as const)(
     );
     if (absent) expect(await queue.first(account)).toBeNull();
     else expect(await queue.first(account)).toMatchObject({ kind: 'task-delete', conflicted: 1 });
+  },
+);
+
+it('replays a durable move with its original revision and recovers after a lost response', async () => {
+  await queue.enqueueMove(account, calendar, destination, task);
+  const original = (await queue.first(account))!;
+  await expect(
+    queue.enqueue(account, destination, { ...task, url: movedUrl }, change),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  sqlite.close();
+  await open();
+  expect(await queue.first(account)).toEqual(original);
+  expect(original).toMatchObject({
+    kind: 'task-move',
+    baseEtag: task.etag,
+    payload: source,
+    destinationListUrl: destination.url,
+    destinationTaskUrl: movedUrl,
+  });
+  discover.mockResolvedValue({ ...discovered, calendars: [calendar, destination] });
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(taskSnapshot({ url: task.url, etag: task.etag, source }))
+    .mockResolvedValueOnce(taskSnapshot())
+    .mockRejectedValueOnce(new Error('Connection lost after MOVE'))
+    .mockResolvedValueOnce(taskSnapshot())
+    .mockResolvedValueOnce(taskSnapshot({ url: movedUrl, etag: '"moved"', source }));
+  const prepareReminder = jest.fn(async () => {});
+  const replay = createTaskEditReplayer(queue, { fetchImpl }, async (_, __, move) => {
+    await move(prepareReminder);
+    return true;
+  });
+  await expect(replay(account)).resolves.toMatchObject({ status: 'failed', applied: 0 });
+  expect(await queue.first(account)).toEqual(original);
+  await expect(replay(account)).resolves.toEqual({ status: 'complete', applied: 1 });
+  expect(await queue.first(account)).toBeNull();
+  expect(prepareReminder).toHaveBeenCalledTimes(1);
+  expect(prepareReminder).toHaveBeenCalledWith(movedUrl, source);
+  expect(fetchImpl.mock.calls.map(([, request]) => request.method)).toEqual([
+    'REPORT',
+    'REPORT',
+    'MOVE',
+    'REPORT',
+    'REPORT',
+  ]);
+  expect(fetchImpl).toHaveBeenNthCalledWith(
+    3,
+    task.url,
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        'If-Match': task.etag,
+        Overwrite: 'F',
+        Destination: movedUrl,
+      }),
+      body: undefined,
+    }),
+  );
+});
+
+it.each(['newer revision', 'same path with other data', 'lost permission'] as const)(
+  'retains a move conflict without writing when replay finds %s',
+  async (state) => {
+    await queue.enqueueMove(account, calendar, destination, task);
+    discover.mockResolvedValue({
+      ...discovered,
+      calendars: [calendar, { ...destination, canWrite: state !== 'lost permission' }],
+    });
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(
+        state === 'same path with other data'
+          ? taskSnapshot()
+          : taskSnapshot({ url: task.url, etag: '"changed"', source }),
+      )
+      .mockResolvedValueOnce(
+        taskSnapshot({
+          url: movedUrl,
+          etag: '"destination"',
+          source: source.replace('SUMMARY:Old', 'SUMMARY:Other'),
+        }),
+      );
+    await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject({
+      status: 'conflict',
+      applied: 0,
+    });
+    expect(await queue.first(account)).toMatchObject({ kind: 'task-move', conflicted: 1 });
+    expect(fetchImpl.mock.calls.every(([, request]) => request.method === 'REPORT')).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(
+      state === 'lost permission' ? 0 : state === 'newer revision' ? 1 : 2,
+    );
   },
 );

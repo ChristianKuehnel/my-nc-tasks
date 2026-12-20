@@ -79,6 +79,10 @@ const migrations = [
     payload TEXT NOT NULL
   );
   `,
+  `
+  ALTER TABLE pending_operations ADD COLUMN destination_list_url TEXT;
+  ALTER TABLE pending_operations ADD COLUMN destination_task_url TEXT;
+  `,
 ] as const;
 
 export const STORAGE_SCHEMA_VERSION = migrations.length;
