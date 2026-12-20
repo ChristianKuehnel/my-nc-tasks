@@ -429,7 +429,12 @@ export function TasksScreen({
     }
   }
 
-  const selectedEdit = selected && edits?.find(({ taskUrl }) => taskUrl === selected.url);
+  const selectedEdit =
+    selected &&
+    edits?.find(
+      ({ taskUrl, destinationTaskUrl }) =>
+        taskUrl === selected.url || destinationTaskUrl === selected.url,
+    );
   const selectedRevision = selected && comparisonRevision(selected);
   const onlineEdit = !!selected?.etag && canWrite;
   const eligible =
@@ -439,9 +444,17 @@ export function TasksScreen({
     (onlineEdit || (selected?.etag === null && knownWritable));
 
   async function loadMoveDestinations() {
-    const { calendars } = await discoverCalendars(session, options);
+    let calendars: CalDAVCalendar[] | null = null;
+    if (onlineEdit) {
+      try {
+        ({ calendars } = await discoverCalendars(session, options));
+      } catch (error) {
+        if (!isConnectionError(error)) throw error;
+      }
+    }
+    calendars ??= await readCache.readLists(session);
     const origin = new URL(calendar.url).origin;
-    return calendars.filter(
+    return (calendars ?? []).filter(
       (candidate) =>
         candidate.url !== calendar.url &&
         new URL(candidate.url).origin === origin &&
@@ -452,37 +465,59 @@ export function TasksScreen({
   }
 
   function moveSelectedTask(task: DavTask, destination: CalDAVCalendar) {
-    void run(async () => {
-      const currentEdits = await taskEditQueue.list(session);
-      if (currentEdits.some(({ taskUrl }) => taskUrl === task.url)) {
-        setEdits(currentEdits);
-        setNotice({ kind: 'error', text: 'Sync this task’s saved change before moving it.' });
-        return 'write-skipped';
-      }
-      if (Platform.OS === 'ios') {
-        const bound = await moveTaskWithReminder(
-          {
-            serverUrl: session.serverUrl,
-            loginName: session.loginName,
-            taskUrl: task.url,
-            listUrl: calendar.url,
-          },
-          destination.url,
-          (prepare) =>
-            moveTask(session, calendar, destination, task, options, (url, current) =>
-              prepare(url, current.resource.serialize()),
-            ),
-        );
-        if (!bound) {
-          Alert.alert(
-            'Task moved',
-            'Your reminder is still scheduled. Its new list association will be checked when both lists refresh.',
-          );
+    void run(
+      async () => {
+        const currentEdits = await taskEditQueue.list(session);
+        if (
+          currentEdits.some(
+            ({ taskUrl, destinationTaskUrl }) =>
+              taskUrl === task.url || destinationTaskUrl === task.url,
+          )
+        ) {
+          setEdits(currentEdits);
+          setNotice({ kind: 'error', text: 'Sync this task’s saved change before moving it.' });
+          return 'write-skipped';
         }
-      } else {
-        await moveTask(session, calendar, destination, task, options);
-      }
-    });
+        if (onlineEdit) {
+          try {
+            if (Platform.OS === 'ios') {
+              const bound = await moveTaskWithReminder(
+                {
+                  serverUrl: session.serverUrl,
+                  loginName: session.loginName,
+                  taskUrl: task.url,
+                  listUrl: calendar.url,
+                },
+                destination.url,
+                (prepare) =>
+                  moveTask(session, calendar, destination, task, options, (url, current) =>
+                    prepare(url, current.resource.serialize()),
+                  ),
+              );
+              if (!bound) {
+                Alert.alert(
+                  'Task moved',
+                  'Your reminder is still scheduled. Its new list association will be checked when both lists refresh.',
+                );
+              }
+            } else {
+              await moveTask(session, calendar, destination, task, options);
+            }
+            return;
+          } catch (error) {
+            if (!isConnectionError(error)) throw error;
+          }
+        }
+        await taskEditQueue.enqueueMove(
+          session,
+          { ...calendar, canWrite: knownWritable },
+          destination,
+          { ...task, etag: comparisonRevision(task) },
+        );
+      },
+      undefined,
+      !onlineEdit,
+    );
   }
 
   async function saveEdit(change: TaskMetadataChange) {
@@ -715,16 +750,20 @@ export function TasksScreen({
   };
   const openRows: ReactElement[] = [];
   const completedRows: ReactElement[] = [];
-  const editsByTask = new Map(
-    edits?.filter(({ listUrl }) => listUrl === calendar.url).map((edit) => [edit.taskUrl, edit]),
-  );
+  const editsByTask = new Map<string, QueuedTaskEdit>();
+  for (const edit of edits ?? []) {
+    if (edit.listUrl === calendar.url) editsByTask.set(edit.taskUrl, edit);
+    if (edit.kind === 'task-move' && edit.destinationListUrl === calendar.url) {
+      editsByTask.set(edit.destinationTaskUrl, edit);
+    }
+  }
   const previews = new Map<string, DavTask>();
-  const pendingDeletes = new Set<string>();
+  const pendingRemovals = new Set<string>();
   for (const task of selected ? [selected] : (tasks ?? [])) {
     const edit = editsByTask.get(task.url);
     if (!edit || edit.conflicted || edit.baseEtag !== comparisonRevision(task)) continue;
-    if (edit.kind === 'task-delete') {
-      pendingDeletes.add(task.url);
+    if (edit.kind === 'task-delete' || edit.kind === 'task-move') {
+      pendingRemovals.add(task.url);
       continue;
     }
     const resource = readPendingTaskResource(edit);
@@ -732,13 +771,19 @@ export function TasksScreen({
   }
   const displayedTask = (task: DavTask) => previews.get(task.url) ?? task;
   const savedUrls = new Set(tasks?.map(({ url }) => url));
-  const localCreations = [...editsByTask.values()].flatMap((edit) => {
-    if (edit.conflicted || edit.baseEtag !== null || savedUrls.has(edit.taskUrl)) return [];
+  const localAdditions = [...editsByTask].flatMap(([url, edit]) => {
+    if (edit.conflicted || savedUrls.has(url)) return [];
+    if (
+      edit.kind !== 'task-create' &&
+      (edit.kind !== 'task-move' || edit.destinationTaskUrl !== url)
+    ) {
+      return [];
+    }
     const resource = readPendingTaskResource(edit);
-    return resource ? [{ url: edit.taskUrl, etag: null, resource }] : [];
+    return resource ? [{ url, etag: null, resource }] : [];
   });
-  const visibleServerTasks = (tasks ?? []).filter(({ url }) => !pendingDeletes.has(url));
-  const visibleTasks = [...visibleServerTasks, ...localCreations];
+  const visibleServerTasks = (tasks ?? []).filter(({ url }) => !pendingRemovals.has(url));
+  const visibleTasks = [...visibleServerTasks, ...localAdditions];
   const parentsWithChildren = new Set(
     (tasks ?? []).flatMap(({ resource }) =>
       resource.occurrences.flatMap(({ uid, relationships }) =>
@@ -751,7 +796,7 @@ export function TasksScreen({
   const isCompleted = (task: DavTask) => taskEntry(displayedTask(task)).completed;
   const hierarchy = taskHierarchy(visibleTasks, isCompleted);
   const hierarchyActions = rowHierarchyActions(
-    localCreations.length ? taskHierarchy(visibleServerTasks, isCompleted) : hierarchy,
+    localAdditions.length ? taskHierarchy(visibleServerTasks, isCompleted) : hierarchy,
   );
   const completedCount = visibleTasks.length - hierarchy.active.size;
   const stack = hierarchy.roots
@@ -959,7 +1004,8 @@ export function TasksScreen({
               onClose={back}
               reminder={
                 Platform.OS === 'ios' &&
-                selectedEdit?.baseEtag !== null && (
+                selectedEdit?.baseEtag !== null &&
+                selectedEdit?.destinationTaskUrl !== selected.url && (
                   <TaskReminder
                     serverUrl={session.serverUrl}
                     loginName={session.loginName}
@@ -1001,12 +1047,12 @@ export function TasksScreen({
               }
               movePicker={
                 eligible &&
-                onlineEdit &&
                 selected.resource.occurrences.every(
                   ({ relationships }) => relationships.length === 0,
                 ) && (
                   <TaskMovePicker
                     busy={busy}
+                    offline={!onlineEdit}
                     load={loadMoveDestinations}
                     onMove={(destination) => moveSelectedTask(selected, destination)}
                   />

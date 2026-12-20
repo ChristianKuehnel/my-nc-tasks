@@ -183,7 +183,7 @@ describe('task hierarchy and moves', () => {
       const moved = moveTask(credentials, calendar, destination, series, { fetchImpl });
       if (linked) {
         await expect(moved).rejects.toMatchObject({ code: 'bad_request' });
-        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(fetchImpl).not.toHaveBeenCalled();
       } else {
         const newUrl = `${destination.url}task.ics`;
         await expect(moved).resolves.toBe(newUrl);

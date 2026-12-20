@@ -20,6 +20,7 @@ jest.mock('@/services/storage/task-edit-queue', () => ({
     enqueue: jest.fn(),
     enqueueCreation: jest.fn(),
     enqueueDeletion: jest.fn(),
+    enqueueMove: jest.fn(),
     discardConflict: jest.fn(),
     resolveEditConflict: jest.fn(),
   },
@@ -38,7 +39,7 @@ jest.mock('@/services/notifications/task-reminders', () => ({
 }));
 
 jest.mock('@/services/storage/read-cache', () => ({
-  readCache: { readTasks: jest.fn(), writeTasks: jest.fn() },
+  readCache: { readLists: jest.fn(), readTasks: jest.fn(), writeTasks: jest.fn() },
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'mock-uid' }));
 jest.mock('@/services/caldav', () => ({
@@ -629,6 +630,61 @@ it.each([false, true])(
     expect(onBack).toHaveBeenCalledTimes(1);
   },
 );
+
+it('queues an offline move and previews the saved task only in its destination', async () => {
+  const cached = { ...item, etag: null, syncRevision: item.etag };
+  const offlineCalendar = { ...calendar, canWrite: false, cachedCanWrite: true };
+  const destination = {
+    ...calendar,
+    url: 'https://example.test/other/',
+    displayName: 'Destination',
+  };
+  const move = {
+    kind: 'task-move' as const,
+    id: 1,
+    conflicted: 0 as const,
+    listUrl: calendar.url,
+    taskUrl: item.url,
+    baseEtag: item.etag,
+    payload: item.resource.serialize(),
+    destinationListUrl: destination.url,
+    destinationTaskUrl: `${destination.url}item.ics`,
+  };
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const onBack = jest.fn();
+  jest.mocked(readCache.readLists).mockResolvedValue([calendar, destination]);
+  const editor = await render(
+    <TasksScreen session={session} calendar={offlineCalendar} task={cached} onBack={onBack} />,
+  );
+  await fireEvent.press(await screen.findByRole('button', { name: 'Move to another list' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Destination' }));
+  expect(alert.mock.calls[0][1]).toContain('when Nextcloud is reachable again');
+  const confirm = alert.mock.calls[0][2]?.find(({ text }) => text === 'Move');
+  await act(async () => confirm?.onPress?.());
+  expect(taskEditQueue.enqueueMove).toHaveBeenCalledWith(
+    session,
+    { ...offlineCalendar, canWrite: true },
+    destination,
+    { ...cached, etag: item.etag },
+  );
+  expect(service.discoverCalendars).not.toHaveBeenCalled();
+  expect(service.moveTask).not.toHaveBeenCalled();
+  expect(onBack).toHaveBeenCalledTimes(1);
+  await editor.unmount();
+
+  jest.mocked(taskEditQueue.list).mockResolvedValue([move]);
+  jest.mocked(readCache.readTasks).mockResolvedValueOnce([cached]).mockResolvedValueOnce([]);
+  jest.mocked(service.listTasks).mockRejectedValue(new service.CalDAVError('network', 'Offline'));
+  const sourceScreen = await render(
+    <TasksScreen session={session} calendar={offlineCalendar} onBack={onBack} />,
+  );
+  expect(await screen.findByText('No tasks yet.')).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Open Buy milk' })).toBeNull();
+  await sourceScreen.unmount();
+  await render(<TasksScreen session={session} calendar={destination} onBack={onBack} />);
+  expect(await screen.findByRole('button', { name: 'Open Buy milk' })).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: /Actions for Buy milk/ })).toBeNull();
+});
 
 it('offers a repeat rule for an undated task and saves it together with today’s start', async () => {
   jest.replaceProperty(Platform, 'OS', 'android');

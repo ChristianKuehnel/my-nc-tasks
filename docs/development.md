@@ -193,6 +193,13 @@ original title appears once.
 For a repeating task (#164), move the entire series the same way. In the
 destination, check that its repeat rule still matches the source; if the
 series has an exception, verify the exception still belongs to it.
+For offline moves (#166), load the list overview and two writable test
+lists online, then enable airplane mode and refresh the source. Open its
+test task and confirm a move. The source row should disappear immediately,
+and the task should appear in the destination preview. Reconnect and verify
+Nextcloud has the task only in the destination. If the task is changed in
+Nextcloud before reconnecting, the app should show a conflict without
+moving it.
 
 For a task with no start date (#168), open **Repeat options** while online.
 Check that **Repeat start** shows today's date and can be changed. Select

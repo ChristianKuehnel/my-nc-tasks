@@ -6,10 +6,12 @@ import { TaskButton } from './task-controls';
 
 export function TaskMovePicker({
   busy,
+  offline,
   load,
   onMove,
 }: {
   busy: boolean;
+  offline: boolean;
   load: () => Promise<CalDAVCalendar[]>;
   onMove: (destination: CalDAVCalendar) => void;
 }) {
@@ -52,10 +54,16 @@ export function TaskMovePicker({
           label={destination.displayName}
           disabled={busy}
           onPress={() =>
-            Alert.alert('Move task?', `Move this task to “${destination.displayName}”?`, [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Move', onPress: () => onMove(destination) },
-            ])
+            Alert.alert(
+              'Move task?',
+              offline
+                ? `Move this task to “${destination.displayName}” when Nextcloud is reachable again?`
+                : `Move this task to “${destination.displayName}”?`,
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Move', onPress: () => onMove(destination) },
+              ],
+            )
           }
         />
       ))}
