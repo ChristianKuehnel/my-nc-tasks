@@ -12,7 +12,13 @@ jest.mock('expo-crypto', () => ({
   digestStringAsync: jest.fn(),
 }));
 jest.mock('expo-notifications', () => ({
-  IosAuthorizationStatus: { PROVISIONAL: 3 },
+  IosAuthorizationStatus: {
+    NOT_DETERMINED: 0,
+    DENIED: 1,
+    AUTHORIZED: 2,
+    PROVISIONAL: 3,
+    EPHEMERAL: 4,
+  },
   SchedulableTriggerInputTypes: { DATE: 'date', TIME_INTERVAL: 'timeInterval' },
   getPermissionsAsync: jest.fn(),
   requestPermissionsAsync: jest.fn(),
@@ -41,6 +47,7 @@ const {
   clearListTaskReminders,
   clearPendingTaskReminders,
   enableForegroundTaskReminders,
+  getTaskReminderDelivery,
   readTaskReminder,
   reconcileTaskReminders,
   removeTaskReminder,
@@ -272,6 +279,38 @@ it('does not schedule without permission or for a past instant', async () => {
   expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
   expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
+
+it.each([
+  [notifications.IosAuthorizationStatus.NOT_DETERMINED, false, null],
+  [notifications.IosAuthorizationStatus.DENIED, false, 'denied'],
+  [notifications.IosAuthorizationStatus.PROVISIONAL, null, 'quiet'],
+  [notifications.IosAuthorizationStatus.AUTHORIZED, false, 'lock-screen-off'],
+  [notifications.IosAuthorizationStatus.AUTHORIZED, null, null],
+  [notifications.IosAuthorizationStatus.AUTHORIZED, true, null],
+] as const)(
+  'reports known iOS delivery settings (%s, %s)',
+  async (status, lockScreen, expected) => {
+    jest.mocked(notifications.getPermissionsAsync).mockResolvedValue({
+      ...allowed,
+      ios: {
+        status,
+        allowsDisplayInNotificationCenter: true,
+        allowsDisplayOnLockScreen: lockScreen,
+        allowsDisplayInCarPlay: null,
+        allowsAlert: null,
+        allowsBadge: null,
+        allowsSound: null,
+        allowsCriticalAlerts: null,
+        alertStyle: 0,
+        allowsPreviews: null,
+        providesAppNotificationSettings: null,
+        allowsAnnouncements: null,
+      },
+    });
+    await expect(getTaskReminderDelivery()).resolves.toBe(expected);
+    expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  },
+);
 
 function pendingRequest(
   identifier: string,

@@ -29,6 +29,7 @@ jest.mock('@/features/tasks/use-automatic-task-sync', () => ({
   subscribeAutomaticTaskSync: jest.fn(),
 }));
 jest.mock('@/services/notifications/task-reminders', () => ({
+  getTaskReminderDelivery: jest.fn().mockResolvedValue(null),
   readTaskReminder: jest.fn(),
   moveTaskWithReminder: jest.fn(),
   reconcileTaskReminders: jest.fn(),

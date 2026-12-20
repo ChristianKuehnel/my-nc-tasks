@@ -11,6 +11,7 @@ import {
 type ReminderAccount = { serverUrl: string; loginName: string };
 type ReminderKey = ReminderAccount & { taskUrl: string };
 type ReminderList = ReminderAccount & { listUrl: string };
+export type TaskReminderDelivery = 'denied' | 'quiet' | 'lock-screen-off';
 type ReminderSnapshot = {
   activeTaskUrls: readonly string[];
   inactiveTaskUrls: readonly string[];
@@ -121,6 +122,21 @@ export function createTaskReminders(
         ? new Date(timestamp)
         : null;
     });
+  }
+
+  async function getTaskReminderDelivery(): Promise<TaskReminderDelivery | null> {
+    const notifications = await load();
+    const { ios } = await notifications.getPermissionsAsync();
+    if (!ios) return null;
+    const status = notifications.IosAuthorizationStatus;
+    if (ios.status === status.DENIED) return 'denied';
+    if (ios.status === status.PROVISIONAL) return 'quiet';
+    if (
+      (ios.status === status.AUTHORIZED || ios.status === status.EPHEMERAL) &&
+      ios.allowsDisplayOnLockScreen === false
+    )
+      return 'lock-screen-off';
+    return null;
   }
 
   function saveTaskReminder(
@@ -381,6 +397,7 @@ export function createTaskReminders(
   return {
     enableForegroundTaskReminders,
     readTaskReminder,
+    getTaskReminderDelivery,
     saveTaskReminder,
     removeTaskReminder,
     moveTaskWithReminder,
@@ -396,6 +413,7 @@ export const {
   reconcileTaskReminders,
   enableForegroundTaskReminders,
   readTaskReminder,
+  getTaskReminderDelivery,
   saveTaskReminder,
   removeTaskReminder,
   moveTaskWithReminder,

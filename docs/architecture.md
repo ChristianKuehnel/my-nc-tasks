@@ -562,7 +562,10 @@ moves, a local SQLite binding tracks the new hashed task and list without
 replacing or duplicating the notification. The notification heading
 uses the task title at the time the reminder is saved, or **Untitled task**
 if it is missing or blank. No credentials are included. iOS notification
-settings control lock-screen visibility. Pending notifications keep their
+settings control lock-screen visibility. The reminder panel explains
+known iOS restrictions (disabled notifications, quiet delivery or
+disabled Lock Screen alerts) and links to Settings. It cannot infer
+whether iOS showed a particular reminder. Pending notifications keep their
 original text after app updates or task renames until the reminder is
 saved again. The native iOS picker selects a time in the device's current
 time zone and schedules a fixed instant.
