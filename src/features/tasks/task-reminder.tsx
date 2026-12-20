@@ -1,15 +1,23 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AppState, Linking, Text, View } from 'react-native';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import {
+  getTaskReminderDelivery,
   readTaskReminder,
   removeTaskReminder,
   saveTaskReminder,
+  type TaskReminderDelivery,
 } from '@/services/notifications/task-reminders';
 import { TaskButton } from './task-controls';
 
 const MINUTE = 60_000;
+const deliveryMessages: Record<TaskReminderDelivery, string> = {
+  denied: 'Notifications are turned off for this app in iPhone Settings.',
+  quiet:
+    'iOS delivers these reminders quietly to Notification Center, without a lock screen alert.',
+  'lock-screen-off': 'Lock Screen alerts for this app are turned off in iPhone Settings.',
+};
 
 function nextMinute() {
   return new Date(Math.floor(Date.now() / MINUTE) * MINUTE + MINUTE);
@@ -38,7 +46,25 @@ export function TaskReminder({
   const [scheduled, setScheduled] = useState<Date | null>(null);
   const [selection, setSelection] = useState<{ minimum: Date; time: Date } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<TaskReminderDelivery | null>(null);
   const key = { serverUrl, loginName, taskUrl };
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    async function refreshDelivery() {
+      const current = await getTaskReminderDelivery().catch(() => null);
+      if (active) setDelivery(current);
+    }
+    void refreshDelivery();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshDelivery();
+    });
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [open]);
 
   async function run(action: () => Promise<void>) {
     if (busy || working) return;
@@ -83,6 +109,18 @@ export function TaskReminder({
             This iPhone only.
             {completed ? ' Reopen this task to set a reminder.' : ''}
           </Text>
+          {delivery && (
+            <>
+              <Text accessibilityLiveRegion="polite" style={{ color: colors.warning }}>
+                {deliveryMessages[delivery]}
+              </Text>
+              <TaskButton
+                label="Open iPhone Settings"
+                disabled={busy || working}
+                onPress={() => void run(() => Linking.openSettings())}
+              />
+            </>
+          )}
           {!completed && (
             <>
               <DateTimePicker
@@ -101,6 +139,7 @@ export function TaskReminder({
                   void run(async () => {
                     await saveTaskReminder({ ...key, listUrl }, selection.time, taskTitle);
                     setScheduled(selection.time);
+                    setDelivery(await getTaskReminderDelivery().catch(() => null));
                   })
                 }
               />

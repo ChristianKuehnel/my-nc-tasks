@@ -478,6 +478,14 @@ reminder with generic text or an older title, open **Remind me** and tap
 **Save reminder** again. Schedule another reminder, remove it, and check
 that it does not fire.
 
+For lock screen delivery settings (#172), open the reminder panel with
+iOS **Lock Screen** alerts disabled for Expo Go. The panel should show
+the restriction without changing the saved time. Tap **Open iPhone
+Settings**, turn on **Lock Screen** alerts, and return. The warning
+should clear. A scheduled time confirms a pending request, not that iOS
+displayed the reminder; check Notification Center if no lock screen
+alert appeared.
+
 For foreground delivery (#114), save a reminder a few minutes ahead.
 Reload Expo Go, return to the list overview, and leave the app visible
 until the reminder fires. Expect one iOS banner with the task title and
