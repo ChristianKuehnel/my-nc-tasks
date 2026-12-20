@@ -36,6 +36,7 @@ it('adds reminder bindings to an existing database without replacing queued oper
   await migrateStorage(db);
   sqlite.exec(`
     DROP TABLE task_reminder_bindings;
+    ALTER TABLE pending_operations DROP COLUMN group_tasks;
     ALTER TABLE pending_operations DROP COLUMN destination_list_url;
     ALTER TABLE pending_operations DROP COLUMN destination_task_url;
     PRAGMA user_version = 3;

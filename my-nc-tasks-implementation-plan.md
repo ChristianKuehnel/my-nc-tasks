@@ -20,7 +20,7 @@ iPhone or server result applies only to the workflow that was tested.
 | --- | --- | --- |
 | **0 — Bootstrap** | Public repository, PR workflow, pinned Linux tooling, CI, and Expo Go. Hello World and Fast Refresh verified on a physical iPhone on 2026-11-20. EAS build profiles and a smoke workflow are configured. | The native build/install step was waived for the bootstrap gate. A signed build and device install are still required for native distribution. |
 | **1 — Nextcloud basics** | Login Flow v2, MFA and session restore, CalDAV discovery, owned/shared lists, permission-aware mutations, user sharing, and Trash/Restore where supported. Core workflows verified on iPhone and with Nextcloud 35.0.3. | Broader server-version and sharing coverage; see the [compatibility matrix](docs/development.md#phase-1-compatibility-and-verification) for the exact results and limits. |
-| **2 — Tasks and UI** | Task CRUD, metadata and iOS date/time controls, safe repeat-rule editing, same-list subtasks, smart views, sorting, and individual task moves between writable lists, including offline queueing. | Subtree moves and drag-and-drop. Further icon/layout polish is tracked in [#133](https://github.com/ChristianKuehnel/my-nc-tasks/issues/133). |
+| **2 — Tasks and UI** | Task CRUD, metadata and iOS date/time controls, safe repeat-rule editing, same-list subtasks, smart views, sorting, and cross-list moves: individual tasks including offline queueing, plus recoverable moves of complete task groups. | Drag-and-drop, starting group moves offline, and cross-list relationship discovery. Further icon/layout polish is tracked in [#133](https://github.com/ChristianKuehnel/my-nc-tasks/issues/133). |
 | **3 — Offline and reminders** | SQLite snapshots; cached reads and queued creates, basic edits, completion, reopening and deletion of supported saved tasks; automatic foreground replay with conditional writes and field-level resolution of edit conflicts. Regular lists show local changes without routine sync status. One-time iOS reminders work offline, including foreground banners. | Sync-token refresh and invalid-token recovery, and further resilience tests. Device verification of several merged changes is still pending (below). |
 | **4 — Native iOS and release** | EAS configuration and release instructions exist. CI validates the Expo project and exports an iOS JS bundle. | Signed native build and device install, background-sync implementation and validation, TestFlight, release audit, and App Store submission ([#134](https://github.com/ChristianKuehnel/my-nc-tasks/issues/134)). |
 
@@ -279,10 +279,11 @@ release authorization.
 - **PR 2.4 — Subtasks and task moves:** VTODO hierarchy, moving across writable lists, preserving relationships.
   - **Subtask UI (#97):** show existing hierarchy and set or clear a same-list parent.
   - **Direct subtask creation (#100):** create a linked child from its parent editor.
-  - **Indent/outdent shortcuts (#102):** swipe right or use the row menu. Drag-and-drop and cross-list subtree moves are follow-ups.
+  - **Indent/outdent shortcuts (#102):** swipe right or use the row menu. Drag-and-drop is a follow-up.
   - **Move between lists (#159):** choose a writable destination from the editor for an eligible saved task; use the existing conditional MOVE.
   - **Preserve reminders on move (#163):** retain the original iPhone timer and associate it with the destination through a recoverable local binding.
   - **Move repeating tasks (#164):** move the entire unlinked VTODO resource, keeping its repeat rule and any exceptions intact.
+  - **Recoverable group moves (#165):** start a complete non-recurring hierarchy online, persist every member before writing, and resume only the remaining unchanged resources after an interruption.
 - **PR 2.5 — Recurrence:** edit recurrence where safely supported; preserve unsupported rules, avoid corrupting existing series.
 - **PR 2.6 — Reminders-inspired list/task UI:** accessible navigation, quick add, editor, completion/swipe actions, light/dark themes; do not copy Apple assets.
   - **Compact editor header (#143):** group the back chevron and save checkmark by the editor title; keep list refresh on the list screen.

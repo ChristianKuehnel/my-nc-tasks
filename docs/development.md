@@ -201,6 +201,14 @@ Nextcloud has the task only in the destination. If the task is changed in
 Nextcloud before reconnecting, the app should show a conflict without
 moving it.
 
+For group moves (#165), create a disposable parent, child, and grandchild
+in the same list. From the parent's editor, choose **Move to another list**.
+Confirm the prompt that includes the subtasks, then verify the tree is
+preserved in the destination. The SQLite/replay tests simulate a process
+restart after a successful MOVE response goes missing, and a collision
+that pauses a partly completed group before retry. Manual interruption is
+not necessary to reproduce those failure cases.
+
 For a task with no start date (#168), open **Repeat options** while online.
 Check that **Repeat start** shows today's date and can be changed. Select
 a frequency and save. Reopen the task and check both the saved start and

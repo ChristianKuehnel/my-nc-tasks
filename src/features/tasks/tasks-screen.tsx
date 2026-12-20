@@ -33,11 +33,16 @@ import {
   type TaskMetadataChange,
 } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
-import type { SavedTask } from '@/services/caldav/tasks';
+import type { PreparedTaskMove, SavedTask } from '@/services/caldav/tasks';
+import { prepareTaskGroupMove } from '@/services/caldav/task-group-move';
 import { moveTaskWithReminder, removeTaskReminder } from '@/services/notifications/task-reminders';
 import { readCache } from '@/services/storage/read-cache';
 import { CalDAVError } from '@/services/caldav/http';
-import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
+import {
+  queuedTaskAddresses,
+  taskEditQueue,
+  type QueuedTaskEdit,
+} from '@/services/storage/task-edit-queue';
 import { replayTaskEdits } from '@/services/sync/replay-task-edits';
 import { TaskButton } from './task-controls';
 import { TaskIconButton } from './task-icon-button';
@@ -429,12 +434,11 @@ export function TasksScreen({
     }
   }
 
-  const selectedEdit =
-    selected &&
-    edits?.find(
-      ({ taskUrl, destinationTaskUrl }) =>
-        taskUrl === selected.url || destinationTaskUrl === selected.url,
-    );
+  const editsByTask = new Map<string, QueuedTaskEdit>();
+  for (const edit of edits ?? []) {
+    for (const url of queuedTaskAddresses(edit)) editsByTask.set(url, edit);
+  }
+  const selectedEdit = selected && editsByTask.get(selected.url);
   const selectedRevision = selected && comparisonRevision(selected);
   const onlineEdit = !!selected?.etag && canWrite;
   const eligible =
@@ -464,19 +468,45 @@ export function TasksScreen({
     );
   }
 
-  function moveSelectedTask(task: DavTask, destination: CalDAVCalendar) {
+  async function loadGroupMove(task: DavTask, destination: CalDAVCalendar) {
+    if (onlineEdit) {
+      try {
+        const current = await listTasks(session, calendar, options);
+        return prepareTaskGroupMove(session, calendar, destination, task, current);
+      } catch (error) {
+        if (!isConnectionError(error)) throw error;
+      }
+    }
+    const snapshot = await readCache.readTasks(session, calendar.url);
+    const uid = taskEntry(task).uid;
+    if (
+      snapshot?.some(({ resource }) =>
+        resource.occurrences.some(({ relationships }) =>
+          relationships.some((link) => link.type === 'PARENT' && link.uid === uid),
+        ),
+      )
+    ) {
+      throw new Error('Connect to Nextcloud to check and move this task with its subtasks.');
+    }
+    return null;
+  }
+
+  function moveSelectedTask(
+    task: DavTask,
+    destination: CalDAVCalendar,
+    group: PreparedTaskMove[] | null,
+  ) {
     void run(
       async () => {
         const currentEdits = await taskEditQueue.list(session);
-        if (
-          currentEdits.some(
-            ({ taskUrl, destinationTaskUrl }) =>
-              taskUrl === task.url || destinationTaskUrl === task.url,
-          )
-        ) {
+        if (currentEdits.some((edit) => queuedTaskAddresses(edit).includes(task.url))) {
           setEdits(currentEdits);
           setNotice({ kind: 'error', text: 'Sync this task’s saved change before moving it.' });
           return 'write-skipped';
+        }
+        if (group) {
+          await taskEditQueue.enqueueGroupMove(session, calendar, group);
+          return;
         }
         if (onlineEdit) {
           try {
@@ -645,15 +675,19 @@ export function TasksScreen({
     );
   }
 
-  async function discardEdit(id: number) {
+  async function updateConflict(id: number, retryGroup = false) {
     if (pending.current || busy) return;
     pending.current = true;
     setBusy(true);
     try {
-      await taskEditQueue.discardConflict(session, id);
+      if (retryGroup) await taskEditQueue.retryGroupMove(session, id);
+      else await taskEditQueue.discardConflict(session, id);
       setEdits(await taskEditQueue.list(session));
     } catch {
-      setQueueNotice({ kind: 'error', text: 'Could not discard the local edit.' });
+      setQueueNotice({
+        kind: 'error',
+        text: retryGroup ? 'Could not retry the group move.' : 'Could not discard the local edit.',
+      });
     } finally {
       pending.current = false;
       setBusy(false);
@@ -750,20 +784,19 @@ export function TasksScreen({
   };
   const openRows: ReactElement[] = [];
   const completedRows: ReactElement[] = [];
-  const editsByTask = new Map<string, QueuedTaskEdit>();
-  for (const edit of edits ?? []) {
-    if (edit.listUrl === calendar.url) editsByTask.set(edit.taskUrl, edit);
-    if (edit.kind === 'task-move' && edit.destinationListUrl === calendar.url) {
-      editsByTask.set(edit.destinationTaskUrl, edit);
-    }
-  }
   const previews = new Map<string, DavTask>();
   const pendingRemovals = new Set<string>();
   for (const task of selected ? [selected] : (tasks ?? [])) {
     const edit = editsByTask.get(task.url);
-    if (!edit || edit.conflicted || edit.baseEtag !== comparisonRevision(task)) continue;
+    if (
+      !edit ||
+      edit.kind === 'task-group-move' ||
+      edit.conflicted ||
+      edit.baseEtag !== comparisonRevision(task)
+    )
+      continue;
     if (edit.kind === 'task-delete' || edit.kind === 'task-move') {
-      pendingRemovals.add(task.url);
+      if (edit.taskUrl === task.url) pendingRemovals.add(task.url);
       continue;
     }
     const resource = readPendingTaskResource(edit);
@@ -773,12 +806,12 @@ export function TasksScreen({
   const savedUrls = new Set(tasks?.map(({ url }) => url));
   const localAdditions = [...editsByTask].flatMap(([url, edit]) => {
     if (edit.conflicted || savedUrls.has(url)) return [];
-    if (
-      edit.kind !== 'task-create' &&
-      (edit.kind !== 'task-move' || edit.destinationTaskUrl !== url)
-    ) {
-      return [];
-    }
+    const creation = edit.kind === 'task-create' && edit.listUrl === calendar.url;
+    const arrival =
+      edit.kind === 'task-move' &&
+      edit.destinationListUrl === calendar.url &&
+      edit.destinationTaskUrl === url;
+    if (!creation && !arrival) return [];
     const resource = readPendingTaskResource(edit);
     return resource ? [{ url, etag: null, resource }] : [];
   });
@@ -974,11 +1007,23 @@ export function TasksScreen({
             <TaskSyncConflicts
               edits={edits}
               busy={busy || !calendar.canRead}
-              onDiscard={(id) => void discardEdit(id)}
+              onDiscard={(id) => void updateConflict(id)}
+              onRetryGroup={(id) => void updateConflict(id, true)}
               loadCurrent={loadCurrentConflict}
               onResolve={resolveEdit}
             />
           )}
+          {!selected &&
+            edits?.some(
+              (edit) =>
+                edit.kind === 'task-group-move' &&
+                !edit.conflicted &&
+                (edit.listUrl === calendar.url || edit.destinationListUrl === calendar.url),
+            ) && (
+              <Text style={{ color: colors.muted }}>
+                Moving a task group. The move continues when Nextcloud is reachable.
+              </Text>
+            )}
           {!selected && syncFailed && !!edits?.length && !edits[0].conflicted && (
             <View style={{ gap: 8 }}>
               {!queueNotice && (
@@ -1054,7 +1099,8 @@ export function TasksScreen({
                     busy={busy}
                     offline={!onlineEdit}
                     load={loadMoveDestinations}
-                    onMove={(destination) => moveSelectedTask(selected, destination)}
+                    prepareGroup={(destination) => loadGroupMove(selected, destination)}
+                    onMove={(destination, group) => moveSelectedTask(selected, destination, group)}
                   />
                 )
               }

@@ -35,12 +35,14 @@ export function TaskSyncConflicts({
   edits,
   busy,
   onDiscard,
+  onRetryGroup,
   loadCurrent,
   onResolve,
 }: {
   edits: QueuedTaskEdit[];
   busy: boolean;
   onDiscard: (id: number) => void;
+  onRetryGroup: (id: number) => void;
   loadCurrent: (edit: QueuedTaskEdit) => Promise<ServerVersion>;
   onResolve: (
     edit: QueuedTaskEdit,
@@ -58,6 +60,22 @@ export function TaskSyncConflicts({
       </Text>
       {conflicts.map((edit) => {
         const entry = readPendingTaskResource(edit)?.occurrences[0];
+        if (edit.kind === 'task-group-move') {
+          return (
+            <View key={edit.id} style={{ gap: 4, backgroundColor: colors.surface, padding: 8 }}>
+              <Text style={{ color: colors.text }}>{entry?.summary || 'Untitled task group'}</Text>
+              <Text style={{ color: colors.error }}>
+                Group move paused. Some tasks may already be in the destination. Check both lists in
+                Nextcloud before retrying. The app will check every task again.
+              </Text>
+              <TaskButton
+                disabled={busy}
+                label="Retry group move"
+                onPress={() => onRetryGroup(edit.id)}
+              />
+            </View>
+          );
+        }
         const deletion = edit.kind === 'task-delete';
         const move = edit.kind === 'task-move';
         const discard = deletion

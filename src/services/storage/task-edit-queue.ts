@@ -1,4 +1,5 @@
 import { CalDAVError } from '@/services/caldav/http';
+import { readTaskGroupMembers } from '@/services/caldav/task-group-move';
 import {
   prepareTaskCreation,
   prepareTaskDeletion,
@@ -24,16 +25,15 @@ export type QueuedTaskEdit = Omit<PreparedTaskEdit, 'baseEtag'> & {
   listUrl: string;
   conflicted: 0 | 1;
 } & (
-    | ({ kind: typeof MOVE } & Pick<
-        PreparedTaskMove,
-        'baseEtag' | 'destinationListUrl' | 'destinationTaskUrl'
-      >)
+    | (({ kind: typeof MOVE; groupTasks?: null } | { kind: typeof GROUP; groupTasks: string }) &
+        Pick<PreparedTaskMove, 'baseEtag' | 'destinationListUrl' | 'destinationTaskUrl'>)
     | ((
         | { kind: typeof CREATE; baseEtag: null }
         | { kind: typeof EDIT | typeof DELETE; baseEtag: string }
       ) & {
         destinationListUrl?: null;
         destinationTaskUrl?: null;
+        groupTasks?: null;
       })
   );
 
@@ -41,14 +41,27 @@ const EDIT = 'basic-task-edit';
 const CREATE = 'task-create';
 const DELETE = 'task-delete';
 const MOVE = 'task-move';
-const KINDS = `('${EDIT}', '${CREATE}', '${DELETE}', '${MOVE}')`;
+const GROUP = 'task-group-move';
+const KINDS = `('${EDIT}', '${CREATE}', '${DELETE}', '${MOVE}', '${GROUP}')`;
 const COLUMNS = `p.id, p.kind, p.list_url AS listUrl, p.task_url AS taskUrl, p.base_etag AS baseEtag,
                  p.payload, p.conflicted, p.destination_list_url AS destinationListUrl,
-                 p.destination_task_url AS destinationTaskUrl`;
+                 p.destination_task_url AS destinationTaskUrl, p.group_tasks AS groupTasks`;
 const FROM = `
                 FROM pending_operations p JOIN accounts a ON a.id = p.account_id
                 WHERE a.server_url = ? AND a.login_name = ? AND p.kind IN ${KINDS}
                 ORDER BY p.id`;
+
+export function queuedTaskAddresses(
+  edit: Pick<QueuedTaskEdit, 'taskUrl' | 'destinationTaskUrl' | 'groupTasks'>,
+): string[] {
+  if (edit.groupTasks) {
+    return readTaskGroupMembers(edit.groupTasks).flatMap(({ taskUrl, destinationTaskUrl }) => [
+      taskUrl,
+      destinationTaskUrl,
+    ]);
+  }
+  return edit.destinationTaskUrl ? [edit.taskUrl, edit.destinationTaskUrl] : [edit.taskUrl];
+}
 
 export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
   const listeners = new Set<(account: Account) => void>();
@@ -58,7 +71,12 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
     kind: QueuedTaskEdit['kind'],
     edit: Pick<
       QueuedTaskEdit,
-      'taskUrl' | 'baseEtag' | 'payload' | 'destinationListUrl' | 'destinationTaskUrl'
+      | 'taskUrl'
+      | 'baseEtag'
+      | 'payload'
+      | 'destinationListUrl'
+      | 'destinationTaskUrl'
+      | 'groupTasks'
     >,
   ) {
     if (new URL(calendar.url).origin !== new URL(account.serverUrl).origin) {
@@ -76,13 +94,23 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
     const result = await db.runAsync(
       `INSERT INTO pending_operations
            (account_id, list_url, task_url, kind, base_etag, payload, enqueued_at,
-            destination_list_url, destination_task_url)
-         SELECT a.id, ?, ?, ?, ?, ?, ?, ?, ? FROM accounts a
+            destination_list_url, destination_task_url, group_tasks)
+         SELECT a.id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM accounts a
          WHERE a.server_url = ? AND a.login_name = ?
            AND NOT EXISTS (
              SELECT 1 FROM pending_operations p
               WHERE p.account_id = a.id AND p.kind IN ${KINDS}
-                AND (p.task_url IN (?, ?) OR p.destination_task_url IN (?, ?))
+                AND EXISTS (
+                  SELECT 1 FROM json_each(?) incoming
+                  WHERE incoming.value IN (p.task_url, p.destination_task_url)
+                    OR EXISTS (
+                      SELECT 1 FROM json_each(p.group_tasks) member
+                      WHERE incoming.value IN (
+                        json_extract(member.value, '$.taskUrl'),
+                        json_extract(member.value, '$.destinationTaskUrl')
+                      )
+                    )
+                )
            )`,
       calendar.url,
       edit.taskUrl,
@@ -92,12 +120,10 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
       Date.now(),
       edit.destinationListUrl ?? null,
       edit.destinationTaskUrl ?? null,
+      edit.groupTasks ?? null,
       account.serverUrl,
       account.loginName,
-      edit.taskUrl,
-      edit.destinationTaskUrl ?? null,
-      edit.taskUrl,
-      edit.destinationTaskUrl ?? null,
+      JSON.stringify(queuedTaskAddresses(edit)),
     );
     if (result.changes !== 1) {
       throw new CalDAVError('conflict', 'This task already has a queued edit.');
@@ -148,6 +174,11 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
       await insert(account, source, MOVE, prepareTaskMove(account, source, destination, task));
     },
 
+    async enqueueGroupMove(account: Account, source: CalDAVCalendar, members: PreparedTaskMove[]) {
+      if (members.length < 2) throw new CalDAVError('bad_request', 'Choose a task with subtasks.');
+      await insert(account, source, GROUP, { ...members[0], groupTasks: JSON.stringify(members) });
+    },
+
     async first(account: Account): Promise<QueuedTaskEdit | null> {
       const row = await (
         await open()
@@ -160,7 +191,9 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
         row &&
         (!row.payload ||
           (row.kind === CREATE ? row.baseEtag !== null : !row.baseEtag) ||
-          (row.kind === MOVE && (!row.destinationListUrl || !row.destinationTaskUrl)))
+          ((row.kind === MOVE || row.kind === GROUP) &&
+            (!row.destinationListUrl || !row.destinationTaskUrl)) ||
+          (row.kind === GROUP && !row.groupTasks))
       ) {
         throw new Error('A queued task edit is missing its revision or payload.');
       }
@@ -237,7 +270,7 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
       const result = await (
         await open()
       ).runAsync(
-        `DELETE FROM pending_operations WHERE id = ? AND kind IN ${KINDS} AND conflicted = 1 AND account_id IN (
+        `DELETE FROM pending_operations WHERE id = ? AND kind IN ${KINDS} AND kind <> '${GROUP}' AND conflicted = 1 AND account_id IN (
            SELECT id FROM accounts WHERE server_url = ? AND login_name = ?
          )`,
         id,
@@ -245,6 +278,23 @@ export function createTaskEditQueue(open: () => Promise<QueueDatabase>) {
         account.loginName,
       );
       if (result.changes) listeners.forEach((listener) => listener(account));
+    },
+
+    async retryGroupMove(account: Account, id: number): Promise<void> {
+      const { changes } = await (
+        await open()
+      ).runAsync(
+        `UPDATE pending_operations SET conflicted = 0
+         WHERE id = ? AND kind = ? AND conflicted = 1 AND account_id IN (
+           SELECT id FROM accounts WHERE server_url = ? AND login_name = ?
+         )`,
+        id,
+        GROUP,
+        account.serverUrl,
+        account.loginName,
+      );
+      if (changes !== 1) throw new CalDAVError('conflict', 'This saved move is no longer paused.');
+      listeners.forEach((listener) => listener(account));
     },
 
     async acknowledge(account: Account, id: number): Promise<void> {

@@ -15,12 +15,15 @@ import { taskEditQueue } from '@/services/storage/task-edit-queue';
 import { replayTaskEdits } from '@/services/sync/replay-task-edits';
 
 jest.mock('@/services/storage/task-edit-queue', () => ({
+  ...jest.requireActual('@/services/storage/task-edit-queue'),
   taskEditQueue: {
     list: jest.fn(),
     enqueue: jest.fn(),
     enqueueCreation: jest.fn(),
     enqueueDeletion: jest.fn(),
     enqueueMove: jest.fn(),
+    enqueueGroupMove: jest.fn(),
+    retryGroupMove: jest.fn(),
     discardConflict: jest.fn(),
     resolveEditConflict: jest.fn(),
   },
@@ -630,6 +633,60 @@ it.each([false, true])(
     expect(onBack).toHaveBeenCalledTimes(1);
   },
 );
+
+it('confirms the whole linked group and keeps a paused move available for a safe retry', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const destination = {
+    ...calendar,
+    url: 'https://example.test/other/',
+    displayName: 'Destination',
+  };
+  jest.mocked(service.discoverCalendars).mockResolvedValue({
+    calendars: [calendar, destination],
+    principalUrl: `${session.serverUrl}/principal/`,
+    homeSetUrl: `${session.serverUrl}/home/`,
+    davRootUrl: `${session.serverUrl}/dav/`,
+    capabilities: { sharing: false },
+  });
+  jest.mocked(service.listTasks).mockResolvedValue([item, child]);
+  const onBack = jest.fn();
+  const editor = await render(
+    <TasksScreen session={session} calendar={calendar} task={item} onBack={onBack} />,
+  );
+  await fireEvent.press(await screen.findByRole('button', { name: 'Move to another list' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Destination' }));
+  expect(alert).toHaveBeenCalledWith(
+    'Move task group?',
+    'Move this task and its 1 subtask to “Destination”?',
+    expect.any(Array),
+  );
+  expect(taskEditQueue.enqueueGroupMove).not.toHaveBeenCalled();
+  const confirm = alert.mock.calls[0][2]?.find(({ text }) => text === 'Move');
+  await act(async () => confirm?.onPress?.());
+  expect(taskEditQueue.enqueueGroupMove).toHaveBeenCalledTimes(1);
+  expect(service.moveTask).not.toHaveBeenCalled();
+  const [, , members] = jest.mocked(taskEditQueue.enqueueGroupMove).mock.calls[0];
+  expect(members.map(({ taskUrl }) => taskUrl)).toEqual([item.url, child.url]);
+  expect(onBack).toHaveBeenCalledTimes(1);
+  await editor.unmount();
+
+  jest.mocked(taskEditQueue.list).mockResolvedValue([
+    {
+      ...members[0],
+      kind: 'task-group-move',
+      conflicted: 1,
+      id: 1,
+      listUrl: calendar.url,
+      groupTasks: JSON.stringify(members),
+    },
+  ]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={onBack} />);
+  const retry = await screen.findByRole('button', { name: 'Retry group move' });
+  expect(screen.queryByRole('button', { name: /Discard/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Actions for Buy oat milk/ })).toBeNull();
+  await fireEvent.press(retry);
+  expect(taskEditQueue.retryGroupMove).toHaveBeenCalledWith(session, 1);
+});
 
 it('queues an offline move and previews the saved task only in its destination', async () => {
   const cached = { ...item, etag: null, syncRevision: item.etag };

@@ -381,10 +381,9 @@ checking that the source is absent and the destination has the same task
 body. Until then, list refresh does not cancel the original timer. Moves accept an entire task resource,
 including recurring series with exceptions, with no outgoing links on
 any occurrence or incoming links visible in the source list. They never
-rewrite a recurrence or move a single occurrence. Moves of
-entire subtrees and cross-list link discovery are out of
-scope. Destination UID collisions are checked before the move; the
-server is authoritative for concurrent writes and permissions.
+rewrite a recurrence or move a single occurrence. Destination UID
+collisions are checked before the move; the server is authoritative for
+concurrent writes and permissions.
 
 An eligible saved task can also move while offline (#166) using another
 known writable task list from the cached list overview. The durable queue
@@ -397,6 +396,39 @@ destination read must contain the exact queued payload at the intended URL
 before the app acknowledges it as a previously applied move. Otherwise
 the app keeps a conflict. The iPhone reminder stays associated with the
 source until the move is confirmed.
+
+### Recoverable moves of task groups (#165)
+
+Start from the top-level task while online. The app reads the source
+list, includes all descendants of the selected root, and asks for
+confirmation with their count. A group must be one unambiguous,
+non-recurring tree with only internal `PARENT` links. Duplicate UIDs,
+cycles, and links to or from other resources in the two involved lists
+block the move. The app does not search unrelated lists for links.
+
+One durable queue entry records every source URL, destination URL,
+original strong ETag and full VTODO before the first write. It reserves
+both addresses for every member; other in-app changes to those tasks
+stay disabled while the move is pending or paused. Each attempt checks
+current permissions and reads complete snapshots of both lists. Before
+sending any writes on that attempt, it classifies each member:
+
+- **Still in source:** Original ETag and exact VTODO match; destination
+  URL and UID are free. Send a conditional `MOVE` with `Overwrite: F`.
+- **Already moved:** Source URL and UID are absent, and the exact VTODO
+  exists at the intended destination. Skip that write, including when
+  the last response was lost. Finish any pending reminder reassociation.
+- **Unclear or changed:** Pause the group as a conflict. The app does not
+  retry against a newer revision or discard a partial move. Once the
+  problem is addressed, **Retry group move** rechecks the full manifest.
+
+Members are processed parent first and relationships are left unchanged.
+After a connection failure or process exit, the saved queue resumes on
+the next foreground connection. A group is acknowledged only after all
+members are confirmed. Nextcloud's WebDAV MOVE is per-resource, so another
+client can temporarily see a split tree; there is no server transaction
+or automatic rollback. Each iPhone reminder keeps its original native
+notification while its own task moves.
 
 ## Task recurrence (Phase 2.5)
 

@@ -24,7 +24,7 @@ export interface DavTask {
 
 /** A saved body with a comparison-only revision, never a write precondition. */
 export type SavedTask = DavTask & { etag: null; syncRevision?: string | null };
-type TaskReadDeps = MutationDeps & { signal?: AbortSignal };
+export type TaskReadDeps = MutationDeps & { signal?: AbortSignal };
 
 const NS = 'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"';
 const PROPERTIES = '<D:prop><D:getetag/><C:calendar-data/></D:prop>';
@@ -545,6 +545,22 @@ export function prepareTaskMove(
   destination: CalDAVCalendar,
   task: DavTask,
 ): PreparedTaskMove {
+  if (task.resource.occurrences.some(({ relationships }) => relationships.length > 0)) {
+    throw new CalDAVError(
+      'bad_request',
+      'This task has relationships. Unlink them before moving it.',
+    );
+  }
+  return prepareTaskMoveTarget(account, source, destination, task);
+}
+
+/** Validate a resource's move address and original revision. The caller checks its links. */
+export function prepareTaskMoveTarget(
+  account: Pick<CalDAVCredentials, 'serverUrl'>,
+  source: CalDAVCalendar,
+  destination: CalDAVCalendar,
+  task: DavTask,
+): PreparedTaskMove {
   requireAccess(source, true);
   requireAccess(destination, true);
   requireAccess(destination);
@@ -562,12 +578,6 @@ export function prepareTaskMove(
     throw new CalDAVError('bad_request', 'Choose a different list on this server.');
   }
   const url = taskUrl(source, task.url);
-  if (task.resource.occurrences.some(({ relationships }) => relationships.length > 0)) {
-    throw new CalDAVError(
-      'bad_request',
-      'This task has relationships. Unlink them before moving it.',
-    );
-  }
   return {
     taskUrl: url,
     baseEtag: strongEtag(task.etag),
@@ -640,17 +650,29 @@ async function applyTaskMove(
   if (destinationTasks.some((item) => item.url === newUrl || taskUids(item).includes(uid))) {
     throw new CalDAVError('conflict', 'A task already occupies this destination.');
   }
+  await sendConditionalTaskMove(credentials, move, current, deps, beforeMove);
+  return newUrl;
+}
+
+/** Send a single MOVE after the caller has checked its resource and relationships. */
+export async function sendConditionalTaskMove(
+  credentials: CalDAVCredentials,
+  move: PreparedTaskMove,
+  current: DavTask,
+  deps: TaskReadDeps,
+  beforeMove?: (destinationUrl: string, current: DavTask) => Promise<void>,
+) {
   if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Sync was interrupted.');
-  await beforeMove?.(newUrl, current);
+  await beforeMove?.(move.destinationTaskUrl, current);
   if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Sync was interrupted.');
   const { status } = await webdavRequest({
     fetchImpl: deps.fetchImpl,
     timeoutMs: deps.timeoutMs,
     credentials,
     method: 'MOVE',
-    url: current.url,
-    headers: { Destination: newUrl, Overwrite: 'F', 'If-Match': etag },
+    url: move.taskUrl,
+    headers: { Destination: move.destinationTaskUrl, Overwrite: 'F', 'If-Match': move.baseEtag },
   });
   requireMutationStatus(status);
-  return newUrl;
+  return move.destinationTaskUrl;
 }
