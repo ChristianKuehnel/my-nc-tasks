@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { discoverCalendars } from '@/services/caldav/discovery';
+import { prepareTaskGroupMove } from '@/services/caldav/task-group-move';
+import type { PreparedTaskMove } from '@/services/caldav/tasks';
 import type { CalDAVCalendar } from '@/services/caldav/types';
 import { editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
 import { escapeXmlText } from '@/services/caldav/xml';
@@ -45,6 +47,35 @@ const discovered = {
   davRootUrl: `${account.serverUrl}/dav/`,
   capabilities: { sharing: false },
 };
+
+function linkedGroup() {
+  const child = {
+    url: `${calendar.url}child.ics`,
+    etag: '"child-original"',
+    resource: parseVTodoResource(source.replace('UID:fixture', 'UID:child\r\nRELATED-TO:fixture')),
+  };
+  const grandchild = {
+    url: `${calendar.url}grandchild.ics`,
+    etag: '"grandchild-original"',
+    resource: parseVTodoResource(
+      source.replace('UID:fixture', 'UID:grandchild\r\nRELATED-TO:child'),
+    ),
+  };
+  const members = prepareTaskGroupMove(account, calendar, destination, task, [
+    task,
+    child,
+    grandchild,
+  ])!;
+  return { members, child };
+}
+
+function beforeMove(member: PreparedTaskMove) {
+  return { url: member.taskUrl, etag: member.baseEtag, source: member.payload };
+}
+
+function afterMove(member: PreparedTaskMove) {
+  return { url: member.destinationTaskUrl, etag: '"destination"', source: member.payload };
+}
 
 function adapter(sqlite: DatabaseSync) {
   return {
@@ -544,3 +575,116 @@ it.each(['newer revision', 'same path with other data', 'lost permission'] as co
     );
   },
 );
+
+it('resumes a group after process restart and a lost middle MOVE response', async () => {
+  const { members, child } = linkedGroup();
+  await queue.enqueueGroupMove(account, calendar, members);
+  const pending = (await queue.first(account))!;
+  expect(pending).toMatchObject({ kind: 'task-group-move', groupTasks: JSON.stringify(members) });
+  await expect(queue.enqueue(account, calendar, child, change)).rejects.toMatchObject({
+    code: 'conflict',
+  });
+  await expect(
+    queue.enqueue(account, destination, { ...child, url: members[1].destinationTaskUrl }, change),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  discover.mockResolvedValue({ ...discovered, calendars: [calendar, destination] });
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(taskSnapshot(...members.map(beforeMove)))
+    .mockResolvedValueOnce(taskSnapshot())
+    .mockResolvedValueOnce(new Response(null, { status: 201 }))
+    .mockRejectedValueOnce(new Error('Connection lost after moving the child'));
+  await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject({
+    status: 'failed',
+    applied: 0,
+  });
+
+  sqlite.close();
+  await open();
+  expect(await queue.first(account)).toEqual(pending);
+  fetchImpl
+    .mockResolvedValueOnce(taskSnapshot(beforeMove(members[2])))
+    .mockResolvedValueOnce(taskSnapshot(...members.slice(0, 2).map(afterMove)))
+    .mockResolvedValueOnce(new Response(null, { status: 201 }));
+  const prepareReminder = jest.fn(async () => {});
+  const replay = createTaskEditReplayer(queue, { fetchImpl }, async (_, __, move) => {
+    await move(prepareReminder);
+    return true;
+  });
+  await expect(replay(account)).resolves.toEqual({ status: 'complete', applied: 1 });
+  expect(await queue.first(account)).toBeNull();
+  expect(prepareReminder).toHaveBeenCalledTimes(1);
+  expect(prepareReminder).toHaveBeenCalledWith(members[2].destinationTaskUrl, members[2].payload);
+  const writes = fetchImpl.mock.calls.filter(([, request]) => request.method !== 'REPORT');
+  expect(writes).toEqual(
+    members.map((member) => [
+      member.taskUrl,
+      expect.objectContaining({
+        method: 'MOVE',
+        body: undefined,
+        headers: expect.objectContaining({
+          Destination: member.destinationTaskUrl,
+          Overwrite: 'F',
+          'If-Match': member.baseEtag,
+        }),
+      }),
+    ]),
+  );
+});
+
+it('pauses the whole remaining group for a collision and keeps the partial move recoverable', async () => {
+  const { members } = linkedGroup();
+  await queue.enqueueGroupMove(account, calendar, members);
+  const pending = (await queue.first(account))!;
+  discover.mockResolvedValue({ ...discovered, calendars: [calendar, destination] });
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(taskSnapshot(...members.slice(1).map(beforeMove)))
+    .mockResolvedValueOnce(
+      taskSnapshot(afterMove(members[0]), {
+        ...afterMove(members[2]),
+        source: source.replace('UID:fixture', 'UID:other'),
+      }),
+    );
+  const replay = createTaskEditReplayer(queue, { fetchImpl });
+  await expect(replay(account)).resolves.toMatchObject({ status: 'conflict', applied: 0 });
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  await queue.discardConflict(account, pending.id);
+  expect(await queue.first(account)).toEqual({ ...pending, conflicted: 1 });
+  await expect(queue.retryGroupMove(other, pending.id)).rejects.toMatchObject({ code: 'conflict' });
+  await queue.retryGroupMove(account, pending.id);
+
+  fetchImpl
+    .mockResolvedValueOnce(taskSnapshot(...members.slice(1).map(beforeMove)))
+    .mockResolvedValueOnce(taskSnapshot(afterMove(members[0])))
+    .mockResolvedValueOnce(new Response(null, { status: 201 }))
+    .mockResolvedValueOnce(new Response(null, { status: 201 }));
+  await expect(replay(account)).resolves.toEqual({ status: 'complete', applied: 1 });
+  expect(await queue.first(account)).toBeNull();
+  expect(
+    fetchImpl.mock.calls.filter(([, request]) => request.method === 'MOVE').map(([url]) => url),
+  ).toEqual(members.slice(1).map(({ taskUrl }) => taskUrl));
+});
+
+it('does not continue a group if a new outside task points to a member', async () => {
+  const { members } = linkedGroup();
+  await queue.enqueueGroupMove(account, calendar, members);
+  discover.mockResolvedValue({ ...discovered, calendars: [calendar, destination] });
+  const outsider = source.replace('UID:fixture', 'UID:unrelated\r\nRELATED-TO:child');
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce(
+      taskSnapshot(...members.slice(1).map(beforeMove), {
+        url: `${calendar.url}new-child.ics`,
+        etag: '"other"',
+        source: outsider,
+      }),
+    )
+    .mockResolvedValueOnce(taskSnapshot(afterMove(members[0])));
+  await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject({
+    status: 'conflict',
+    applied: 0,
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(await queue.first(account)).toMatchObject({ kind: 'task-group-move', conflicted: 1 });
+});

@@ -2,12 +2,15 @@ import { Platform } from 'react-native';
 import { discoverCalendars } from '@/services/caldav/discovery';
 import { CalDAVError } from '@/services/caldav/http';
 import type { MutationDeps } from '@/services/caldav/mutations';
+import { readTaskGroupMembers, replayTaskGroupMove } from '@/services/caldav/task-group-move';
 import {
   putPreparedTaskCreation,
   putPreparedTaskEdit,
   readTask,
   replayTaskDeletion,
   replayTaskMove,
+  type PreparedTaskMove,
+  type sendConditionalTaskMove,
 } from '@/services/caldav/tasks';
 import type { CalDAVCalendar, CalDAVCredentials } from '@/services/caldav/types';
 import { taskEditQueue, type QueuedTaskEdit } from '@/services/storage/task-edit-queue';
@@ -20,7 +23,7 @@ export type ReplayResult =
 async function applyQueuedWrite(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
-  edit: Exclude<QueuedTaskEdit, { kind: 'task-move' }>,
+  edit: Exclude<QueuedTaskEdit, { kind: 'task-move' | 'task-group-move' }>,
   deps: MutationDeps,
   signal?: AbortSignal,
 ) {
@@ -98,33 +101,50 @@ export function createTaskEditReplayer(
           const calendar = byUrl.get(edit.listUrl);
           if (!calendar)
             throw new CalDAVError('not_found', 'The queued edit’s list is unavailable.');
-          if (edit.kind === 'task-move') {
+          if (edit.kind === 'task-move' || edit.kind === 'task-group-move') {
             const destination = byUrl.get(edit.destinationListUrl);
             if (!destination) {
               throw new CalDAVError('not_found', 'The saved destination is unavailable.');
             }
-            const move = edit;
-            if (withMoveReminder) {
-              await withMoveReminder(
-                {
-                  serverUrl: credentials.serverUrl,
-                  loginName: credentials.loginName,
-                  listUrl: calendar.url,
-                  taskUrl: move.taskUrl,
-                },
-                destination.url,
-                (prepare) =>
-                  replayTaskMove(
-                    credentials,
-                    calendar,
-                    destination,
-                    move,
-                    { ...deps, signal },
-                    (url, task) => prepare(url, task.resource.serialize()),
-                  ),
+            const sourceListUrl = calendar.url;
+            function moveOne(
+              member: PreparedTaskMove,
+              move: (beforeMove?: Parameters<typeof sendConditionalTaskMove>[4]) => Promise<string>,
+            ) {
+              return withMoveReminder
+                ? withMoveReminder(
+                    {
+                      serverUrl: credentials.serverUrl,
+                      loginName: credentials.loginName,
+                      listUrl: sourceListUrl,
+                      taskUrl: member.taskUrl,
+                    },
+                    member.destinationListUrl,
+                    (prepare) => move((url, task) => prepare(url, task.resource.serialize())),
+                  )
+                : move();
+            }
+            if (edit.kind === 'task-group-move') {
+              await replayTaskGroupMove(
+                credentials,
+                calendar,
+                destination,
+                readTaskGroupMembers(edit.groupTasks),
+                { ...deps, signal },
+                moveOne,
               );
             } else {
-              await replayTaskMove(credentials, calendar, destination, move, { ...deps, signal });
+              const move = edit;
+              await moveOne(move, (beforeMove) =>
+                replayTaskMove(
+                  credentials,
+                  calendar,
+                  destination,
+                  move,
+                  { ...deps, signal },
+                  beforeMove,
+                ),
+              );
             }
           } else {
             await applyQueuedWrite(credentials, calendar, edit, deps, signal);
@@ -133,7 +153,7 @@ export function createTaskEditReplayer(
           const conflict =
             error instanceof CalDAVError &&
             (['conflict', 'not_found', 'forbidden'].includes(error.code) ||
-              (edit.kind === 'task-move' &&
+              ((edit.kind === 'task-move' || edit.kind === 'task-group-move') &&
                 (error.code === 'bad_request' || [405, 409, 501].includes(error.status ?? 0))));
           if (conflict) await queue.markConflict(credentials, edit.id);
           return { status: conflict ? 'conflict' : 'failed', applied, pendingId: edit.id, error };
