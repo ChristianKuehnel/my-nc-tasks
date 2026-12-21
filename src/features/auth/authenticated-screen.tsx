@@ -1,10 +1,13 @@
 import { Link } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { AuthSession } from '@/services/nextcloud/types';
 
 import { useAuthColors } from './use-auth-colors';
+
+const feedbackUrl = 'https://github.com/ChristianKuehnel/my-nc-tasks/issues/new';
 
 interface AuthenticatedScreenProps {
   session: AuthSession;
@@ -14,10 +17,11 @@ interface AuthenticatedScreenProps {
 
 /**
  * Shown after a successful Login Flow v2: which server/user the app is
- * connected to, a link to Task lists, and logout.
+ * connected to, a link to Task lists, feedback, and logout.
  */
 export function AuthenticatedScreen({ session, error, onLogout }: AuthenticatedScreenProps) {
   const colors = useAuthColors();
+  const [feedbackFailed, setFeedbackFailed] = useState(false);
   const text = { color: colors.text };
   const muted = { color: colors.muted };
   const outlined = { borderColor: colors.border, backgroundColor: colors.surface };
@@ -54,6 +58,24 @@ export function AuthenticatedScreen({ session, error, onLogout }: AuthenticatedS
         >
           <Text style={[styles.logoutText, text]}>Log out</Text>
         </Pressable>
+        <Pressable
+          accessibilityRole="link"
+          accessibilityHint="Opens the public issue form in your browser."
+          style={({ pressed }) => [styles.feedbackLink, pressed && styles.buttonPressed]}
+          onPress={() => {
+            setFeedbackFailed(false);
+            void Linking.openURL(feedbackUrl).catch(() => setFeedbackFailed(true));
+          }}
+        >
+          <Text style={[styles.feedbackText, { color: colors.action }]}>
+            Send feedback on GitHub
+          </Text>
+        </Pressable>
+        {feedbackFailed && (
+          <Text accessibilityRole="alert" style={{ color: colors.error }}>
+            Could not open GitHub. Try again when connected.
+          </Text>
+        )}
         {error && (
           <Text accessibilityRole="alert" style={{ color: colors.error }}>
             {error}
@@ -127,4 +149,11 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
+  feedbackLink: {
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  feedbackText: { textDecorationLine: 'underline', textAlign: 'center' },
 });

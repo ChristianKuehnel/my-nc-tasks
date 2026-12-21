@@ -639,6 +639,10 @@ bundled with Node 22.x cannot start pnpm 12), pnpm pinned via the
 
 ## EAS builds and distribution
 
+The connected screen's **Send feedback on GitHub** link opens the project's
+public issue form in the browser. The app does not attach server or account
+information, task content, or logs. Review any details before posting them.
+
 `eas.json` defines three build profiles (Phase 0.6):
 
 | Profile       | Purpose                                                           | Key options                                                                                                      |
