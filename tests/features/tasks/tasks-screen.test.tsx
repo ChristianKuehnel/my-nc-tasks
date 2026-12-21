@@ -420,6 +420,23 @@ it('uses the stored sync token on opening and the new token on a manual refresh'
   });
 });
 
+it('loads remote changes on reconnect without waiting for a local write', async () => {
+  const changed = {
+    ...item,
+    etag: '"2"',
+    resource: parseVTodoResource(item.resource.serialize().replace('Buy milk', 'Remote title')),
+  };
+  jest.mocked(service.listTasks).mockResolvedValueOnce([item]).mockResolvedValueOnce([changed]);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(await screen.findByRole('button', { name: 'Open Buy milk' })).toBeOnTheScreen();
+
+  const notify = jest.mocked(subscribeAutomaticTaskSync).mock.calls[0][1];
+  await act(async () => notify({ status: 'complete', applied: 0, refreshList: true }));
+  expect(await screen.findByRole('button', { name: 'Open Remote title' })).toBeOnTheScreen();
+  expect(service.refreshTaskSnapshot).toHaveBeenCalledTimes(2);
+  expect(replayTaskEdits).not.toHaveBeenCalled();
+});
+
 it('preserves the last successful snapshot when a manual refresh fails', async () => {
   let failRequest!: (error: Error) => void;
   jest
