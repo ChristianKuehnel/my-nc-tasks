@@ -7,7 +7,8 @@ import { taskEditQueue } from '@/services/storage/task-edit-queue';
 import { replayTaskEdits, type ReplayResult } from '@/services/sync/replay-task-edits';
 
 type Account = Pick<AuthSession, 'serverUrl' | 'loginName'>;
-const listeners = new Set<(account: Account, result: ReplayResult) => void>();
+type AutomaticSyncUpdate = ReplayResult & { refreshList?: true };
+const listeners = new Set<(account: Account, result: AutomaticSyncUpdate) => void>();
 
 function sameAccount(a: Account, b: Account) {
   return a.serverUrl === b.serverUrl && a.loginName === b.loginName;
@@ -15,9 +16,9 @@ function sameAccount(a: Account, b: Account) {
 
 export function subscribeAutomaticTaskSync(
   account: Account,
-  listener: (result: ReplayResult) => void,
+  listener: (result: AutomaticSyncUpdate) => void,
 ) {
-  const notify = (syncedAccount: Account, result: ReplayResult) => {
+  const notify = (syncedAccount: Account, result: AutomaticSyncUpdate) => {
     if (sameAccount(account, syncedAccount)) listener(result);
   };
   listeners.add(notify);
@@ -44,12 +45,14 @@ export function useAutomaticTaskSync(session: AuthSession | null) {
     const credentials = { ...account, appPassword };
     let active = AppState.currentState === 'active';
     let connected = false;
+    let connectionKnown = false;
     let disposed = false;
     let requested = false;
+    let refreshRequested = false;
     let retryMs = 2_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let running: AbortController | undefined;
-    let update: ReplayResult | undefined;
+    let update: AutomaticSyncUpdate | undefined;
 
     function publish() {
       if (disposed || !active || !connected || !update) return;
@@ -65,28 +68,33 @@ export function useAutomaticTaskSync(session: AuthSession | null) {
         const controller = new AbortController();
         running = controller;
         requested = false;
-        void sync(controller);
+        const refresh = refreshRequested;
+        refreshRequested = false;
+        void sync(controller, refresh);
       }, delay);
     }
 
-    async function sync(controller: AbortController) {
+    async function sync(controller: AbortController, refresh: boolean) {
       let retry = false;
       try {
         const result = await replayTaskEdits(credentials, controller.signal);
         retry =
           !controller.signal.aborted && result.status === 'failed' && shouldRetry(result.error);
+        const refreshList = refresh && !controller.signal.aborted && result.status !== 'failed';
         if (
+          refreshList ||
           result.applied > 0 ||
           result.status === 'conflict' ||
           (result.status === 'failed' && !retry && !controller.signal.aborted)
         ) {
-          update = result;
+          update = refreshList ? { ...result, refreshList: true } : result;
           publish();
         }
       } catch {
         // A queue storage failure must not become an unhandled rejection.
         // The next foreground/reconnection event or manual retry can try again.
       } finally {
+        if (refresh && (retry || controller.signal.aborted)) refreshRequested = true;
         running = undefined;
         if (requested) schedule(300);
         else if (retry) {
@@ -102,7 +110,8 @@ export function useAutomaticTaskSync(session: AuthSession | null) {
       running?.abort();
     }
 
-    function request() {
+    function request(refresh = false) {
+      refreshRequested ||= refresh && !update?.applied && !update?.refreshList;
       publish();
       requested = true;
       retryMs = 2_000;
@@ -112,9 +121,11 @@ export function useAutomaticTaskSync(session: AuthSession | null) {
     }
 
     function updateConnection(value: boolean) {
+      const reconnect = connectionKnown;
+      connectionKnown = true;
       if (connected === value) return;
       connected = value;
-      if (connected) request();
+      if (connected) request(reconnect);
       else pause();
     }
 
@@ -132,7 +143,7 @@ export function useAutomaticTaskSync(session: AuthSession | null) {
       const foreground = state === 'active';
       if (active === foreground) return;
       active = foreground;
-      if (active) request();
+      if (active) request(true);
       else pause();
     });
     const unsubscribe = taskEditQueue.subscribe((changedAccount) => {

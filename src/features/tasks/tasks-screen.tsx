@@ -327,7 +327,8 @@ export function TasksScreen({
     if (selected) return;
     return subscribeAutomaticTaskSync(session, (result) => {
       setSyncFailed(result.status === 'failed' && !isConnectionError(result.error));
-      autoUpdate.current = autoUpdate.current === true || result.applied > 0;
+      autoUpdate.current =
+        autoUpdate.current === true || result.applied > 0 || result.refreshList === true;
       applyAutoUpdate();
     });
   }, [session, selected, applyAutoUpdate]);

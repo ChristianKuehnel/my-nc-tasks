@@ -70,10 +70,56 @@ it('syncs on reconnect without a tap and only notifies the matching account', as
   await advance(1_000);
   expect(replay).toHaveBeenCalledTimes(1);
   expect(replay).toHaveBeenCalledWith(session, expect.anything());
-  expect(notify).toHaveBeenCalledWith({ status: 'complete', applied: 1 });
+  expect(notify).toHaveBeenCalledWith({ status: 'complete', applied: 1, refreshList: true });
   expect(other).not.toHaveBeenCalled();
   unsubscribe();
   unsubscribeOther();
+});
+
+it('refreshes after reconnect and foreground return with an empty queue, but not on first load', async () => {
+  const notify = jest.fn();
+  const unsubscribe = subscribeAutomaticTaskSync(session, notify);
+  jest.mocked(getNetworkStateAsync).mockResolvedValue({ isConnected: true });
+  await renderHook(() => useAutomaticTaskSync(session));
+  await advance(300);
+  expect(notify).not.toHaveBeenCalled();
+
+  queueChanged(session);
+  await advance(300);
+  expect(notify).not.toHaveBeenCalled();
+
+  networkChanged({ isConnected: false });
+  networkChanged({ isConnected: true });
+  networkChanged({ isConnected: true });
+  await advance(300);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenLastCalledWith({ status: 'complete', applied: 0, refreshList: true });
+
+  appChanged('background');
+  appChanged('active');
+  await advance(300);
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(notify).toHaveBeenLastCalledWith({ status: 'complete', applied: 0, refreshList: true });
+  unsubscribe();
+});
+
+it('does not refresh prematurely when replay needs to retry after reconnect', async () => {
+  const notify = jest.fn();
+  const unsubscribe = subscribeAutomaticTaskSync(session, notify);
+  replay.mockResolvedValueOnce({
+    status: 'failed',
+    applied: 0,
+    pendingId: 1,
+    error: new CalDAVError('timeout', 'Timed out'),
+  });
+  await renderHook(() => useAutomaticTaskSync(session));
+  networkChanged({ isConnected: true });
+  await advance(300);
+  expect(notify).not.toHaveBeenCalled();
+  await advance(2_000);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenCalledWith({ status: 'complete', applied: 0, refreshList: true });
+  unsubscribe();
 });
 
 it('backs off after transient failure, stops on conflict, and checks again after discard', async () => {

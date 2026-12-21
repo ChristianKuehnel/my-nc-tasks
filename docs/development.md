@@ -450,6 +450,10 @@ the local title without a pending label or a sync button.
 The list should show a non-blocking warning that Nextcloud could not
 be reached, not a raw network error. Pending edits should remain visible.
 Reconnect with the app open and wait for pending edits to sync automatically.
+Reconnect also refreshes the open task list when the local queue is empty
+(#178). To observe this, change a task in Nextcloud while the iPhone is
+offline without editing it on the phone. Leave the list open and re-enable
+the connection; the changed task should appear without a manual refresh.
 To verify a conflict, repeat but first change the same task in Nextcloud web
 while the iPhone is still offline. Confirm
 that the local edit remains visible and the server version is unchanged.

@@ -549,7 +549,9 @@ credential failure stops the pass.
 The queue pauses when a task screen is opened or the app leaves the foreground,
 cancels the active DAV read, and discards late responses. It resumes unfinished
 work on return to the overview, and stops on sign-out. Open lists keep their
-existing cache-first foreground refresh, which does not wait for the queue.
+existing cache-first foreground refresh, which does not wait for the startup
+pass. Reconnect and return to the foreground also refresh the open list
+after queue replay, including when there were no pending edits.
 This is not iOS background execution or periodic sync.
 
 ### Durable task edit queue (Phase 3.4, #77)
