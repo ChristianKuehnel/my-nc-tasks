@@ -84,8 +84,7 @@ function status(nodes: Node[]): number {
   return code;
 }
 
-/** Parse a complete, non-paginated calendar-query or calendar-multiget. */
-export function parseTaskReport(xml: string, withData: boolean): TaskReportEntry[] {
+function multistatus(xml: string): Node[] {
   let root: Node[];
   try {
     if (/<!DOCTYPE\b/i.test(xml) || XMLValidator.validate(xml) !== true) return incomplete();
@@ -94,38 +93,72 @@ export function parseTaskReport(xml: string, withData: boolean): TaskReportEntry
     return incomplete();
   }
   if (root.length !== 1) return incomplete();
+  return elements(children(root[0], 'multistatus'));
+}
 
-  return elements(children(root[0], 'multistatus')).flatMap((response) => {
-    if ('responsedescription' in response) return [];
-    const fields = elements(children(response, 'response'));
-    const href = text(one(fields, 'href'), 'href').trim();
-    if (!href || fields.some((field) => 'status' in field || 'error' in field)) return incomplete();
+function responseFields(response: Node) {
+  const fields = elements(children(response, 'response'));
+  const href = text(one(fields, 'href'), 'href').trim();
+  if (!href || fields.some((field) => 'error' in field)) return incomplete();
+  return { href, fields };
+}
 
-    const values = new Map<string, string | null>();
-    for (const field of fields.filter((field) => 'propstat' in field)) {
-      const parts = elements(children(field, 'propstat'));
-      const code = status(parts);
-      if (parts.some((part) => 'error' in part)) return incomplete();
-      const props = elements(children(one(parts, 'prop'), 'prop'));
-      for (const prop of props) {
-        const name = Object.keys(prop)[0];
-        if (name !== 'getetag' && name !== 'calendar-data') continue;
-        if (values.has(name)) return incomplete();
-        const value = code === 404 ? null : text(prop, name);
-        if (value !== null && !value.trim()) return incomplete();
-        values.set(name, value);
-      }
+function taskProperties(fields: Node[], withData: boolean) {
+  if (fields.some((field) => 'status' in field)) return incomplete();
+  const values = new Map<string, string | null>();
+  for (const field of fields.filter((field) => 'propstat' in field)) {
+    const parts = elements(children(field, 'propstat'));
+    const code = status(parts);
+    if (parts.some((part) => 'error' in part)) return incomplete();
+    const props = elements(children(one(parts, 'prop'), 'prop'));
+    for (const prop of props) {
+      const name = Object.keys(prop)[0];
+      if (name !== 'getetag' && name !== 'calendar-data') continue;
+      if (values.has(name)) return incomplete();
+      const value = code === 404 ? null : text(prop, name);
+      if (value !== null && !value.trim()) return incomplete();
+      values.set(name, value);
     }
+  }
 
-    // An explicit 404 for a requested property permits compatibility
-    // fallback. A response that just omits it may be incomplete instead.
-    const etag = values.get('getetag')?.trim() ?? null;
-    if (
-      !values.has('getetag') ||
-      (etag !== null && !/^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag))
-    )
-      return incomplete();
-    if (withData && !values.has('calendar-data')) return incomplete();
-    return [{ href, etag, source: withData ? (values.get('calendar-data') ?? null) : null }];
+  // An explicit 404 for a requested property permits compatibility
+  // fallback. A response that just omits it may be incomplete instead.
+  const etag = values.get('getetag')?.trim() ?? null;
+  if (
+    !values.has('getetag') ||
+    (etag !== null && !/^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag))
+  )
+    return incomplete();
+  if (withData && !values.has('calendar-data')) return incomplete();
+  return { etag, source: withData ? (values.get('calendar-data') ?? null) : null };
+}
+
+/** Parse a complete, non-paginated calendar-query or calendar-multiget. */
+export function parseTaskReport(xml: string, withData: boolean): TaskReportEntry[] {
+  return multistatus(xml).flatMap((response) => {
+    if ('responsedescription' in response) return [];
+    const { href, fields } = responseFields(response);
+    return [{ href, ...taskProperties(fields, withData) }];
   });
+}
+
+type TaskChange =
+  { href: string; deleted: true } | { href: string; deleted: false; etag: string | null };
+
+/** Only complete reports with an unambiguous watermark can advance the cache. */
+export function parseTaskSyncReport(xml: string): { token: string; entries: TaskChange[] } {
+  const nodes = multistatus(xml);
+  const token = text(one(nodes, 'sync-token'), 'sync-token').trim();
+  if (!token || /\s/.test(token)) return incomplete();
+  const entries = nodes.flatMap<TaskChange>((response) => {
+    if ('responsedescription' in response || 'sync-token' in response) return [];
+    const { href, fields } = responseFields(response);
+    if (fields.some((field) => 'status' in field)) {
+      if (status(fields) !== 404 || fields.some((field) => 'propstat' in field))
+        return incomplete();
+      return [{ href, deleted: true }];
+    }
+    return [{ href, deleted: false, etag: taskProperties(fields, false).etag }];
+  });
+  return { token, entries };
 }

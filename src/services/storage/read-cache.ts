@@ -1,5 +1,5 @@
 import type { CalDAVCalendar, CalDAVCredentials, DavTask } from '@/services/caldav';
-import type { SavedTask } from '@/services/caldav/tasks';
+import type { SavedTask, TaskSnapshot } from '@/services/caldav/tasks';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
 
 type Account = Pick<CalDAVCredentials, 'serverUrl' | 'loginName'>;
@@ -7,6 +7,13 @@ interface CacheDatabase {
   getFirstAsync<T>(sql: string, ...params: string[]): Promise<T | null>;
   runAsync(sql: string, ...params: string[]): Promise<unknown>;
 }
+type StoredTask = { url: string; source: string; revision?: string | null };
+type StoredTaskSnapshot = {
+  tasks: StoredTask[];
+  syncToken: string | null;
+  fullSyncAt?: number;
+  startedAt: number;
+};
 
 export function createReadCache(open: () => Promise<CacheDatabase>) {
   async function read<T>(account: Account, scope: string): Promise<T | null> {
@@ -30,54 +37,89 @@ export function createReadCache(open: () => Promise<CacheDatabase>) {
     scope: string,
     value: unknown,
     signal?: AbortSignal,
+    startedAt?: number,
   ): Promise<void> {
     try {
       const db = await open();
       if (signal?.aborted) return;
       await db.runAsync(
         `INSERT INTO read_snapshots (server_url, login_name, scope, payload) VALUES (?, ?, ?, ?)
-         ON CONFLICT (server_url, login_name, scope) DO UPDATE SET payload = excluded.payload`,
+         ON CONFLICT (server_url, login_name, scope) DO UPDATE SET payload = excluded.payload
+         ${
+           startedAt === undefined
+             ? ''
+             : `WHERE COALESCE(
+           CASE WHEN json_valid(read_snapshots.payload)
+             THEN json_extract(read_snapshots.payload, '$.startedAt') END, -1
+         ) <= CAST(? AS INTEGER)`
+         }`,
         account.serverUrl,
         account.loginName,
         scope,
         JSON.stringify(value),
+        ...(startedAt === undefined ? [] : [String(startedAt)]),
       );
     } catch {
       // Cache failure must not prevent normal online use.
     }
   }
 
+  async function readTaskSnapshot(
+    account: Account,
+    listUrl: string,
+  ): Promise<TaskSnapshot<SavedTask> | null> {
+    const stored = await read<StoredTaskSnapshot | StoredTask[]>(account, `tasks:${listUrl}`);
+    if (stored === null) return null;
+    try {
+      const rows = Array.isArray(stored) ? stored : stored.tasks;
+      const ids = new Set(rows.map(({ url }) => url));
+      if (ids.size !== rows.length) return null;
+      const token = Array.isArray(stored) ? null : stored.syncToken;
+      const fullSyncAt = Array.isArray(stored) ? undefined : stored.fullSyncAt;
+      return {
+        tasks: rows.map(({ url, source, revision }) => ({
+          url,
+          etag: null,
+          syncRevision: revision ?? null,
+          resource: parseVTodoResource(source),
+        })),
+        syncToken: typeof token === 'string' && token && !/\s/.test(token) ? token : null,
+        fullSyncAt:
+          typeof fullSyncAt === 'number' && Number.isFinite(fullSyncAt) ? fullSyncAt : undefined,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   return {
     readLists: (account: Account) => read<CalDAVCalendar[]>(account, 'lists'),
     writeLists: (account: Account, lists: CalDAVCalendar[]) => write(account, 'lists', lists),
-    async readTasks(account: Account, listUrl: string): Promise<SavedTask[] | null> {
-      const rows = await read<{ url: string; source: string; revision?: string | null }[]>(
-        account,
-        `tasks:${listUrl}`,
-      );
-      try {
-        return (
-          rows?.map(({ url, source, revision }) => ({
-            url,
-            etag: null,
-            syncRevision: revision ?? null,
-            resource: parseVTodoResource(source),
-          })) ?? null
-        );
-      } catch {
-        return null;
-      }
-    },
-    writeTasks: (account: Account, listUrl: string, tasks: DavTask[], signal?: AbortSignal) =>
+    readTasks: async (account: Account, listUrl: string) =>
+      (await readTaskSnapshot(account, listUrl))?.tasks ?? null,
+    readTaskSnapshot,
+    writeTaskSnapshot: (
+      account: Account,
+      listUrl: string,
+      snapshot: TaskSnapshot<DavTask>,
+      startedAt: number,
+      signal?: AbortSignal,
+    ) =>
       write(
         account,
         `tasks:${listUrl}`,
-        tasks.map(({ url, etag, resource }) => ({
-          url,
-          source: resource.serialize(),
-          revision: etag,
-        })),
+        {
+          startedAt,
+          syncToken: snapshot.syncToken,
+          fullSyncAt: snapshot.fullSyncAt,
+          tasks: snapshot.tasks.map(({ url, etag, resource }) => ({
+            url,
+            source: resource.serialize(),
+            revision: etag,
+          })),
+        } satisfies StoredTaskSnapshot,
         signal,
+        startedAt,
       ),
   };
 }

@@ -6,7 +6,7 @@ import ListsRoute from '@/app/lists';
 import TasksRoute from '@/app/tasks';
 import TaskEditorRoute from '@/app/task-editor';
 import RootLayout from '@/app/_layout';
-import { listTasks } from '@/services/caldav';
+import { refreshTaskSnapshot } from '@/services/caldav';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
 
 jest.mock('@/features/tasks/use-automatic-task-sync', () => ({
@@ -20,7 +20,7 @@ jest.mock('@/services/storage/task-edit-queue', () => ({
 
 jest.mock('@/services/caldav', () => ({
   ...jest.requireActual('@/services/caldav'),
-  listTasks: jest.fn(),
+  refreshTaskSnapshot: jest.fn(),
 }));
 
 jest.mock('@/features/auth/use-auth', () => ({
@@ -64,15 +64,18 @@ it('opens Task lists from the connected screen', async () => {
 });
 
 it('puts each task view on the stack so Back reveals the correct previous screen', async () => {
-  jest.mocked(listTasks).mockResolvedValue([
-    {
-      url: 'https://cloud.example.com/tasks/milk.ics',
-      etag: '"1"',
-      resource: parseVTodoResource(
-        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:milk\r\nSUMMARY:Milk\r\nEND:VTODO\r\nEND:VCALENDAR\r\n',
-      ),
-    },
-  ]);
+  jest.mocked(refreshTaskSnapshot).mockResolvedValue({
+    syncToken: null,
+    tasks: [
+      {
+        url: 'https://cloud.example.com/tasks/milk.ics',
+        etag: '"1"',
+        resource: parseVTodoResource(
+          'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:milk\r\nSUMMARY:Milk\r\nEND:VTODO\r\nEND:VCALENDAR\r\n',
+        ),
+      },
+    ],
+  });
   await renderRouter({
     _layout: RootLayout,
     index: RootScreen,

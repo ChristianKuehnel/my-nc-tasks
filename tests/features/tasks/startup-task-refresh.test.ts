@@ -21,6 +21,7 @@ const first: CalDAVCalendar = {
   sharedAddresses: [],
 };
 const second = { ...first, url: `${account.serverUrl}/second/`, canWrite: false };
+const empty = { tasks: [], syncToken: 'https://example.test/next-token' };
 
 function setup(calendars = [first, second]) {
   const result: DiscoveredCalendars = {
@@ -32,10 +33,11 @@ function setup(calendars = [first, second]) {
   };
   const deps: jest.Mocked<Parameters<typeof createStartupTaskRefresh>[1] & object> = {
     discover: jest.fn().mockResolvedValue(result),
-    list: jest.fn().mockResolvedValue([]),
+    list: jest.fn().mockResolvedValue(empty),
     cache: {
       readTasks: jest.fn().mockResolvedValue(null),
-      writeTasks: jest.fn().mockResolvedValue(undefined),
+      readTaskSnapshot: jest.fn().mockResolvedValue(null),
+      writeTaskSnapshot: jest.fn().mockResolvedValue(undefined),
       readLists: jest.fn(),
       writeLists: jest.fn(),
     },
@@ -58,8 +60,8 @@ it('runs one deferred pass over unique readable task lists, including read-only 
     { ...first, url: '/events/', isTaskList: false },
     second,
   ]);
-  const saved: [] = [];
-  jest.mocked(cache.readTasks).mockResolvedValueOnce(saved);
+  const saved = { tasks: [], syncToken: 'https://example.test/old-token' };
+  jest.mocked(cache.readTaskSnapshot).mockResolvedValueOnce(saved);
   refresh.setEnabled(true);
   expect(discover).not.toHaveBeenCalled();
   await jest.runOnlyPendingTimersAsync();
@@ -68,12 +70,18 @@ it('runs one deferred pass over unique readable task lists, including read-only 
   await jest.runOnlyPendingTimersAsync();
   expect(list).toHaveBeenCalledTimes(1);
   expect(list.mock.calls[0][3]).toBe(saved);
-  expect(cache.writeTasks).toHaveBeenCalledWith(account, first.url, [], expect.anything());
+  expect(cache.writeTaskSnapshot).toHaveBeenCalledWith(
+    account,
+    first.url,
+    empty,
+    expect.any(Number),
+    expect.anything(),
+  );
   expect(reconcileListReminders).toHaveBeenCalledWith(
     account,
     first.url,
     [],
-    saved,
+    saved.tasks,
     expect.any(Number),
     expect.anything(),
   );
@@ -88,7 +96,7 @@ it('runs one deferred pass over unique readable task lists, including read-only 
 
 it('aborts active work, ignores late results, and resumes without starting another concurrent job', async () => {
   const { list, cache, refresh } = setup();
-  let finish!: (tasks: []) => void;
+  let finish!: (snapshot: typeof empty) => void;
   list.mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve;
@@ -104,13 +112,13 @@ it('aborts active work, ignores late results, and resumes without starting anoth
   refresh.setEnabled(true);
   await jest.runOnlyPendingTimersAsync();
   expect(list).toHaveBeenCalledTimes(1);
-  finish([]);
+  finish(empty);
   await jest.advanceTimersByTimeAsync(0);
-  expect(cache.writeTasks).not.toHaveBeenCalled();
+  expect(cache.writeTaskSnapshot).not.toHaveBeenCalled();
   expect(reconcileListReminders).not.toHaveBeenCalled();
   await jest.runOnlyPendingTimersAsync();
   expect(list).toHaveBeenLastCalledWith(account, first, { signal: expect.anything() }, null);
-  expect(cache.writeTasks).toHaveBeenCalledTimes(1);
+  expect(cache.writeTaskSnapshot).toHaveBeenCalledTimes(1);
 });
 
 it('skips a failed list without touching its snapshot and continues with the next one', async () => {
@@ -119,8 +127,14 @@ it('skips a failed list without touching its snapshot and continues with the nex
   refresh.setEnabled(true);
   await jest.runAllTimersAsync();
   expect(list).toHaveBeenCalledTimes(2);
-  expect(cache.writeTasks).toHaveBeenCalledTimes(1);
-  expect(cache.writeTasks).toHaveBeenCalledWith(account, second.url, [], expect.anything());
+  expect(cache.writeTaskSnapshot).toHaveBeenCalledTimes(1);
+  expect(cache.writeTaskSnapshot).toHaveBeenCalledWith(
+    account,
+    second.url,
+    empty,
+    expect.any(Number),
+    expect.anything(),
+  );
   expect(reconcileListReminders).toHaveBeenCalledTimes(1);
   expect(reconcileListReminders).toHaveBeenCalledWith(
     account,
@@ -138,5 +152,5 @@ it('stops the pass on a session or connection failure', async () => {
   refresh.setEnabled(true);
   await jest.runAllTimersAsync();
   expect(list).toHaveBeenCalledTimes(1);
-  expect(cache.writeTasks).not.toHaveBeenCalled();
+  expect(cache.writeTaskSnapshot).not.toHaveBeenCalled();
 });

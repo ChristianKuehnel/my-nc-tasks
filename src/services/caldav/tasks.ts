@@ -13,7 +13,7 @@ import {
   type TaskTime,
   type VTodoResource,
 } from './vtodo';
-import { parseTaskReport } from './task-report';
+import { parseTaskReport, parseTaskSyncReport } from './task-report';
 import { escapeXmlText } from './xml';
 
 export interface DavTask {
@@ -25,11 +25,18 @@ export interface DavTask {
 /** A saved body with a comparison-only revision, never a write precondition. */
 export type SavedTask = DavTask & { etag: null; syncRevision?: string | null };
 export type TaskReadDeps = MutationDeps & { signal?: AbortSignal };
+export interface TaskSnapshot<T extends DavTask = DavTask> {
+  tasks: T[];
+  syncToken: string | null;
+  fullSyncAt?: number;
+}
 
 const NS = 'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"';
 const PROPERTIES = '<D:prop><D:getetag/><C:calendar-data/></D:prop>';
 const BATCH_SIZE = 50;
+const MAX_SYNC_BASELINE_AGE_MS = 24 * 60 * 60 * 1000;
 const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
+const SABRE_SYNC_TOKEN = /^http:\/\/sabre\.io\/ns\/sync\/(\d+)$/;
 
 const taskQuery = (withData: boolean) => `<C:calendar-query ${NS}>
   ${withData ? PROPERTIES : '<D:prop><D:getetag/></D:prop>'}
@@ -131,50 +138,41 @@ function changedDuringRefresh(): never {
   throw new CalDAVError('conflict', 'The task list changed during refresh. Please retry.');
 }
 
-/** Load a complete snapshot. Never use an inventory ETag for a separately read body. */
-export async function listTasks(
+async function taskReport(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
-  deps: TaskReadDeps = {},
-  previous: readonly SavedTask[] | null = null,
+  deps: TaskReadDeps,
+  body: string,
+  withData: boolean,
+  depth: '0' | '1',
+) {
+  const response = await webdavRequest({
+    ...deps,
+    credentials,
+    method: 'REPORT',
+    url: calendar.url,
+    depth,
+    body,
+  });
+  if (response.status !== 207 || response.headers['content-range'])
+    throw new CalDAVError('server_error', 'Expected a complete task multistatus.');
+  const seen = new Set<string>();
+  const stage = depth === '0' ? 'BATCH' : withData ? 'FULL' : 'INDEX';
+  return parseTaskReport(response.body, withData).map(({ href, ...entry }) => {
+    const url = taskUrl(calendar, href, stage);
+    if (seen.has(url)) throw new CalDAVError('server_error', 'Duplicate task in report.');
+    seen.add(url);
+    return { ...entry, url };
+  });
+}
+
+async function loadTaskBodies(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  deps: TaskReadDeps,
+  inventory: { url: string; etag: string | null }[],
+  previous: readonly SavedTask[] | null,
 ): Promise<DavTask[]> {
-  requireAccess(calendar);
-
-  async function report(body: string, withData: boolean, depth: '0' | '1') {
-    const response = await webdavRequest({
-      ...deps,
-      credentials,
-      method: 'REPORT',
-      url: calendar.url,
-      depth,
-      body,
-    });
-    if (response.status !== 207 || response.headers['content-range'])
-      throw new CalDAVError('server_error', 'Expected a complete task multistatus.');
-    const seen = new Set<string>();
-    const stage = depth === '0' ? 'BATCH' : withData ? 'FULL' : 'INDEX';
-    return parseTaskReport(response.body, withData).map(({ href, ...entry }) => {
-      const url = taskUrl(calendar, href, stage);
-      if (seen.has(url)) throw new CalDAVError('server_error', 'Duplicate task in report.');
-      seen.add(url);
-      return { ...entry, url };
-    });
-  }
-
-  if (previous === null) {
-    try {
-      const full = await report(taskQuery(true), true, '1');
-      if (full.every(({ source }) => source !== null)) {
-        return full.map(({ url, etag, source }) => fromBody(url, etag, source!));
-      }
-      if (full.some(({ source }) => source !== null))
-        throw new CalDAVError('server_error', 'The full task report was incomplete.');
-    } catch (error) {
-      if (!canFallBack(error)) throw error;
-    }
-  }
-
-  const inventory = await report(taskQuery(false), false, '1');
   const saved = new Map(previous?.map((item) => [item.url, item]));
   const fresh = new Map<string, DavTask>();
   const needed = inventory.filter(({ url, etag }) => {
@@ -194,7 +192,7 @@ export async function listTasks(
       );
       const body = `<C:calendar-multiget ${NS}>${PROPERTIES}${hrefs.join('')}</C:calendar-multiget>`;
       try {
-        const result = await report(body, true, '0');
+        const result = await taskReport(credentials, calendar, deps, body, true, '0');
         if (result.length !== expected.size) changedDuringRefresh();
         for (const { url, etag } of result) {
           if (!expected.has(url) || (expected.get(url) != null && etag !== expected.get(url)))
@@ -229,6 +227,142 @@ export async function listTasks(
     }
   }
   return inventory.map(({ url }) => fresh.get(url)!);
+}
+
+/** Load a complete snapshot. Never use an inventory ETag for a separately read body. */
+export async function listTasks(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  deps: TaskReadDeps = {},
+  previous: readonly SavedTask[] | null = null,
+): Promise<DavTask[]> {
+  requireAccess(calendar);
+  if (previous === null) {
+    try {
+      const full = await taskReport(credentials, calendar, deps, taskQuery(true), true, '1');
+      if (full.every(({ source }) => source !== null)) {
+        return full.map(({ url, etag, source }) => fromBody(url, etag, source!));
+      }
+      if (full.some(({ source }) => source !== null))
+        throw new CalDAVError('server_error', 'The full task report was incomplete.');
+    } catch (error) {
+      if (!canFallBack(error)) throw error;
+    }
+  }
+  const inventory = await taskReport(credentials, calendar, deps, taskQuery(false), false, '1');
+  return loadTaskBodies(credentials, calendar, deps, inventory, previous);
+}
+
+async function taskSyncChanges(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  deps: TaskReadDeps,
+  token: string | null,
+) {
+  const body = `<D:sync-collection xmlns:D="DAV:">
+    <D:sync-token>${escapeXmlText(token ?? '')}</D:sync-token>
+    <D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop>
+  </D:sync-collection>`;
+  let response;
+  try {
+    response = await webdavRequest({
+      ...deps,
+      credentials,
+      method: 'REPORT',
+      url: calendar.url,
+      depth: '0',
+      body,
+    });
+  } catch (error) {
+    if (token && error instanceof CalDAVError && [403, 409].includes(error.status ?? 0)) {
+      return 'invalid-token' as const;
+    }
+    if (canFallBack(error) || (error instanceof CalDAVError && error.status === 403)) return null;
+    throw error;
+  }
+  if (response.status !== 207 || response.headers['content-range']) return null;
+  try {
+    return parseTaskSyncReport(response.body);
+  } catch {
+    // Drop the delta, not the saved tasks. A normal calendar-query can
+    // still establish a complete state without advancing this token.
+    return null;
+  }
+}
+
+export async function refreshTaskSnapshot(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  deps: TaskReadDeps = {},
+  previous: TaskSnapshot<SavedTask> | null = null,
+): Promise<TaskSnapshot> {
+  requireAccess(calendar);
+  // sync-collection cannot filter by component. The existing VTODO
+  // calendar-query is authoritative for mixed and unknown collections.
+  if (calendar.components.length === 1 && calendar.components[0].toUpperCase() === 'VTODO') {
+    const now = Date.now();
+    const baseline = previous?.fullSyncAt;
+    let token =
+      baseline !== undefined && baseline <= now && now - baseline < MAX_SYNC_BASELINE_AGE_MS
+        ? (previous?.syncToken ?? null)
+        : null;
+    let changes = await taskSyncChanges(credentials, calendar, deps, token);
+    // Nextcloud/SabreDAV can reset its numeric cursor without rejecting
+    // the old token, and report a MOVE out-and-back as a deletion. Confirm
+    // removals against a complete inventory rather than trusting a tombstone.
+    const rebuild =
+      changes === 'invalid-token' ||
+      (token &&
+        changes &&
+        (changes.entries.some(({ deleted }) => deleted) ||
+          Number(SABRE_SYNC_TOKEN.exec(changes.token)?.[1]) <
+            Number(SABRE_SYNC_TOKEN.exec(token)?.[1])));
+    if (rebuild) {
+      token = null;
+      changes = await taskSyncChanges(credentials, calendar, deps, null);
+    }
+
+    if (changes && changes !== 'invalid-token') {
+      const tasks = token
+        ? new Map(
+            previous?.tasks.map(({ url, resource, syncRevision }) => [
+              url,
+              { url, resource, etag: syncRevision ?? null },
+            ]),
+          )
+        : new Map<string, DavTask>();
+      const inventory: { url: string; etag: string }[] = [];
+      const seen = new Set<string>();
+      for (const entry of changes.entries) {
+        const url = taskUrl(calendar, entry.href, 'SYNC');
+        if (seen.has(url)) throw new CalDAVError('server_error', 'Duplicate task in sync report.');
+        seen.add(url);
+        if (!entry.deleted && entry.etag && STRONG_ETAG.test(entry.etag)) {
+          inventory.push({ url, etag: entry.etag });
+        } else {
+          return {
+            tasks: await listTasks(credentials, calendar, deps, previous?.tasks),
+            syncToken: null,
+          };
+        }
+      }
+      const downloaded = await loadTaskBodies(
+        credentials,
+        calendar,
+        deps,
+        inventory,
+        previous?.tasks ?? null,
+      );
+      if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Refresh was interrupted.');
+      for (const item of downloaded) tasks.set(item.url, item);
+      return {
+        tasks: [...tasks.values()],
+        syncToken: changes.token,
+        fullSyncAt: token ? baseline : now,
+      };
+    }
+  }
+  return { tasks: await listTasks(credentials, calendar, deps, previous?.tasks), syncToken: null };
 }
 
 export async function createTask(

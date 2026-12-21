@@ -504,9 +504,9 @@ cannot authorize direct server writes. Explicit authorization failures
 hide saved server data. Storage failure falls back to network loading.
 Smart views do not persist their own snapshots.
 
-### Batched task refresh (Phase 3.3, #67)
+### Batched and incremental task refresh (Phase 3.3, #67 and #176)
 
-A cold list load asks for full calendar data and ETags in one
+The full-read path asks for calendar data and ETags in one
 `calendar-query` REPORT. With a saved snapshot, an ETag-only inventory
 revalidates bodies with matching strong ETags. New, changed, or unversioned
 resources are downloaded in `calendar-multiget` batches of up to 50. When a
@@ -523,6 +523,20 @@ iCalendar content without trimming or reserializing it, although XML
 normalizes literal line endings. Smart views benefit from bulk reads but
 do not yet persist their own snapshots.
 
+For calendars advertising only `VTODO`, the task screen and foreground
+startup pass can use a `sync-collection` REPORT. With a saved token it
+requests only changes; changed resources with strong ETags are loaded by
+the same multiget path. An unchanged list needs one REPORT and reuses the
+saved bodies. Removals are verified with a complete inventory because
+Nextcloud can report a task moved out and back as deleted. A missing or
+rejected token, a backward SabreDAV counter, or a baseline older than a
+day also triggers a complete inventory. Strong ETags still let these
+reads reuse unchanged bodies. Mixed-component and unsupported lists use
+`calendar-query`. Incomplete sync results are never used as a delta.
+SQLite stores the complete snapshot, token and baseline time in one
+write and rejects late writes from older refreshes. Snapshots from older
+versions remain readable.
+
 ### Foreground startup refresh (#60)
 
 After session restore or sign-in, a best-effort queue discovers readable task
@@ -536,7 +550,7 @@ The queue pauses when a task screen is opened or the app leaves the foreground,
 cancels the active DAV read, and discards late responses. It resumes unfinished
 work on return to the overview, and stops on sign-out. Open lists keep their
 existing cache-first foreground refresh, which does not wait for the queue.
-This is not iOS background execution, periodic sync, or sync-token mode.
+This is not iOS background execution or periodic sync.
 
 ### Durable task edit queue (Phase 3.4, #77)
 

@@ -5,8 +5,11 @@ import {
   listTasks,
   moveTask,
   readTask,
+  refreshTaskSnapshot,
   setTaskParent,
   updateTask,
+  type SavedTask,
+  type TaskSnapshot,
 } from '@/services/caldav/tasks';
 import type { CalDAVCalendar } from '@/services/caldav/types';
 import { parseVTodoResource } from '@/services/caldav/vtodo';
@@ -232,6 +235,149 @@ describe('task hierarchy and moves', () => {
       { code: 'bad_request' },
     );
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('incremental task refresh', () => {
+  const firstToken = 'https://example.test/sync/token?part=1&value=2';
+  const nextToken = 'https://example.test/sync/token/2';
+  const removedUrl = `${calendar.url}removed.ics`;
+  const unchangedUrl = `${calendar.url}unchanged.ics`;
+  const cached: TaskSnapshot<SavedTask> = {
+    syncToken: firstToken,
+    fullSyncAt: Date.now(),
+    tasks: [
+      { ...task, etag: null, syncRevision: task.etag },
+      { ...task, url: removedUrl, etag: null, syncRevision: '"removed"' },
+      { ...task, url: unchangedUrl, etag: null, syncRevision: '"steady"' },
+    ],
+  };
+  const sync = (token: string, ...entries: string[]) =>
+    multistatus(...entries, `<d:sync-token>${escapeXmlText(token)}</d:sync-token>`);
+  const deleted = (href: string, status = 404) =>
+    `<d:response><d:href>${escapeXmlText(href)}</d:href><d:status>HTTP/1.1 ${status}</d:status></d:response>`;
+
+  it('uses only one sync-collection report for an unchanged task list', async () => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(sync(nextToken));
+    const result = await refreshTaskSnapshot(credentials, calendar, { fetchImpl }, cached);
+    expect(result.syncToken).toBe(nextToken);
+    expect(result.tasks.map(({ url, etag }) => [url, etag])).toEqual(
+      cached.tasks.map(({ url, syncRevision }) => [url, syncRevision]),
+    );
+    expect(result.tasks[0].resource).toBe(task.resource);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][1].body).toContain(escapeXmlText(firstToken));
+  });
+
+  it('confirms removals against a new inventory and retrieves only the changed task body', async () => {
+    const changed = source.replace('Old', 'Changed');
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(sync(nextToken, deleted(removedUrl), entry(url, '"two"')))
+      .mockResolvedValueOnce(sync(nextToken, entry(url, '"two"'), entry(unchangedUrl, '"steady"')))
+      .mockResolvedValueOnce(multistatus(entry(url, '"two"', changed)));
+    const result = await refreshTaskSnapshot(credentials, calendar, { fetchImpl }, cached);
+    expect(result.syncToken).toBe(nextToken);
+    expect(result.tasks.map(({ url }) => url)).toEqual([url, unchangedUrl]);
+    expect(result.tasks[0].resource.serialize()).toBe(changed);
+    expect(result.tasks[1].resource).toBe(cached.tasks[2].resource);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl.mock.calls[1][1].body).toContain('<D:sync-token></D:sync-token>');
+    const request = fetchImpl.mock.calls[2][1].body;
+    expect(request).toContain('<C:calendar-multiget');
+    expect(request).toContain(new URL(url).pathname);
+    expect(request).not.toContain('unchanged.ics');
+    expect(request).not.toContain('removed.ics');
+  });
+
+  it('keeps a task reported as deleted when it is back at its original URL', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(sync(nextToken, deleted(url)))
+      .mockResolvedValueOnce(
+        sync(
+          nextToken,
+          entry(url, task.etag),
+          entry(removedUrl, '"removed"'),
+          entry(unchangedUrl, '"steady"'),
+        ),
+      );
+    const result = await refreshTaskSnapshot(credentials, calendar, { fetchImpl }, cached);
+    expect(result.syncToken).toBe(nextToken);
+    expect(result.tasks.map(({ url }) => url)).toEqual(cached.tasks.map(({ url }) => url));
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('rebuilds the whole snapshot when the stored token is rejected', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(sync(nextToken, entry(url, task.etag)));
+    const result = await refreshTaskSnapshot(credentials, calendar, { fetchImpl }, cached);
+    expect(result).toEqual({ tasks: [task], syncToken: nextToken, fullSyncAt: expect.any(Number) });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[1][1].body).toContain('<D:sync-token></D:sync-token>');
+  });
+
+  it('rebuilds the inventory when a SabreDAV counter goes backward', async () => {
+    const previous = { ...cached, syncToken: 'http://sabre.io/ns/sync/22' };
+    const reset = 'http://sabre.io/ns/sync/2';
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(sync(reset))
+      .mockResolvedValueOnce(sync(reset, entry(url, task.etag)));
+    await expect(
+      refreshTaskSnapshot(credentials, calendar, { fetchImpl }, previous),
+    ).resolves.toMatchObject({ tasks: [task], syncToken: reset });
+    expect(fetchImpl.mock.calls[1][1].body).toContain('<D:sync-token></D:sync-token>');
+  });
+
+  it('revalidates an old baseline even if the collection did not reject its token', async () => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(sync(nextToken, entry(url, task.etag)));
+    const { tasks, syncToken } = await refreshTaskSnapshot(
+      credentials,
+      calendar,
+      { fetchImpl },
+      { ...cached, fullSyncAt: Date.now() - 25 * 60 * 60 * 1000 },
+    );
+    expect(tasks).toEqual([task]);
+    expect(syncToken).toBe(nextToken);
+    expect(fetchImpl.mock.calls[0][1].body).toContain('<D:sync-token></D:sync-token>');
+  });
+
+  it('falls back to a complete list read rather than applying a truncated sync report', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(sync(nextToken, deleted(url), deleted(calendar.url, 507)))
+      .mockResolvedValueOnce(multistatus(entry(url, task.etag), entry(removedUrl, '"removed"')));
+    const result = await refreshTaskSnapshot(credentials, calendar, { fetchImpl }, cached);
+    expect(result.syncToken).toBeNull();
+    expect(result.tasks.map(({ url }) => url)).toEqual([url, removedUrl]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[1][1].body).toContain('<C:calendar-query');
+  });
+
+  it('does not accept a delta if a resource changes before multiget', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(sync(nextToken, entry(url, '"two"')))
+      .mockResolvedValueOnce(multistatus(entry(url, '"three"', source)));
+    await expect(
+      refreshTaskSnapshot(credentials, calendar, { fetchImpl }, cached),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(cached.syncToken).toBe(firstToken);
+    expect(cached.tasks[0].resource.serialize()).toBe(source);
+  });
+
+  it('continues to filter only VTODO resources on mixed-component calendars', async () => {
+    const mixed = { ...calendar, components: ['VEVENT', 'VTODO'] };
+    const fetchImpl = jest.fn().mockResolvedValueOnce(multistatus(entry(url, task.etag)));
+    await expect(refreshTaskSnapshot(credentials, mixed, { fetchImpl }, cached)).resolves.toEqual({
+      tasks: [task],
+      syncToken: null,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][1].body).toContain('<C:comp-filter name="VTODO"/>');
   });
 });
 

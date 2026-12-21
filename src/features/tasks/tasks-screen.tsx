@@ -21,6 +21,7 @@ import {
   deleteTask,
   discoverCalendars,
   listTasks,
+  refreshTaskSnapshot,
   moveTask,
   readTaskRecurrence,
   setTaskParent,
@@ -33,7 +34,7 @@ import {
   type TaskMetadataChange,
 } from '@/services/caldav';
 import type { AuthSession } from '@/services/nextcloud/types';
-import type { PreparedTaskMove, SavedTask } from '@/services/caldav/tasks';
+import type { PreparedTaskMove, SavedTask, TaskSnapshot } from '@/services/caldav/tasks';
 import { prepareTaskGroupMove } from '@/services/caldav/task-group-move';
 import { moveTaskWithReminder, removeTaskReminder } from '@/services/notifications/task-reminders';
 import { readCache } from '@/services/storage/read-cache';
@@ -247,7 +248,8 @@ export function TasksScreen({
   onEditorRefresh?: () => void;
 }) {
   const colors = useAuthColors();
-  const [tasks, setTasks] = useState<DavTask[] | null>(null);
+  const [taskSnapshot, setTaskSnapshot] = useState<TaskSnapshot | null>(null);
+  const tasks = taskSnapshot?.tasks ?? null;
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [title, setTitle] = useState('');
@@ -265,23 +267,28 @@ export function TasksScreen({
   const reloadQueueAfterRefresh = useRef(false);
   const accept = useCallback(
     (
-      items: DavTask[],
+      snapshot: TaskSnapshot,
       previous: readonly DavTask[] | null,
       startedAt: number,
       signal?: AbortSignal,
     ) => {
-      setTasks(items);
+      setTaskSnapshot(snapshot);
       setStale(false);
       if (reloadQueueAfterRefresh.current) {
         reloadQueueAfterRefresh.current = false;
         setQueueRevision((revision) => revision + 1);
       }
-      void readCache.writeTasks(session, calendar.url, items);
-      void reconcileListReminders(session, calendar.url, items, previous, startedAt, signal).catch(
-        () => {
-          if (!signal?.aborted) setReminderCleanupFailed(true);
-        },
-      );
+      void readCache.writeTaskSnapshot(session, calendar.url, snapshot, startedAt, signal);
+      void reconcileListReminders(
+        session,
+        calendar.url,
+        snapshot.tasks,
+        previous,
+        startedAt,
+        signal,
+      ).catch(() => {
+        if (!signal?.aborted) setReminderCleanupFailed(true);
+      });
     },
     [session, calendar.url],
   );
@@ -330,8 +337,8 @@ export function TasksScreen({
     const controller = new AbortController();
     let active = true;
     const cached = calendar.canRead
-      ? readCache.readTasks(session, calendar.url).then((snapshot) => {
-          if (active && snapshot !== null) setTasks(snapshot);
+      ? readCache.readTaskSnapshot(session, calendar.url).then((snapshot) => {
+          if (active && snapshot !== null) setTaskSnapshot(snapshot);
           return snapshot;
         })
       : Promise.resolve(null);
@@ -339,15 +346,20 @@ export function TasksScreen({
       .then(async (snapshot) => {
         if (!active) return;
         const startedAt = Date.now();
-        const items = await listTasks(session, calendar, options, snapshot);
+        const fresh = await refreshTaskSnapshot(
+          session,
+          calendar,
+          { ...options, signal: controller.signal },
+          snapshot,
+        );
         if (active) {
-          accept(items, snapshot, startedAt, controller.signal);
+          accept(fresh, snapshot?.tasks ?? null, startedAt, controller.signal);
           setNotice(null);
         }
       })
       .catch((err: unknown) => {
         if (active) {
-          if (isAccessError(err)) setTasks(null);
+          if (isAccessError(err)) setTaskSnapshot(null);
           setNotice(taskFailure(err, true));
         }
       })
@@ -393,22 +405,21 @@ export function TasksScreen({
       } else {
         refreshing = true;
         setStale(true);
-        const previous: SavedTask[] | null =
-          tasks?.map((item) => ({
+        const previous: TaskSnapshot<SavedTask> | null = taskSnapshot && {
+          ...taskSnapshot,
+          tasks: taskSnapshot.tasks.map((item) => ({
             ...item,
-            syncRevision:
-              item.etag ??
-              ('syncRevision' in item && typeof item.syncRevision === 'string'
-                ? item.syncRevision
-                : null),
+            syncRevision: comparisonRevision(item),
             etag: null,
-          })) ?? null;
+          })),
+        };
         const startedAt = Date.now();
-        accept(await listTasks(session, calendar, options, previous), previous, startedAt);
+        const fresh = await refreshTaskSnapshot(session, calendar, options, previous);
+        accept(fresh, previous?.tasks ?? null, startedAt);
       }
     } catch (err) {
       setStale(true);
-      if (isAccessError(err)) setTasks(null);
+      if (isAccessError(err)) setTaskSnapshot(null);
       setNotice(taskFailure(err, refreshing, saved));
     } finally {
       pending.current = false;
