@@ -13,7 +13,7 @@ on:
       profile:
         description: EAS build profile (eas.json)
         required: true
-        default: development
+        default: internal
         type: choice
         options:
           - development
@@ -32,34 +32,55 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check EAS credentials
-        if: ${{ secrets.EXPO_TOKEN == '' }}
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
-          echo "::error::EAS smoke build is BLOCKED: the EXPO_TOKEN repository secret is not set."
-          echo "::error::Create an access token in the Expo account dashboard and add it as the repository secret EXPO_TOKEN."
-          echo "::error::See docs/development.md, 'EAS builds and distribution'."
-          exit 1
+          if [ -z "${EXPO_TOKEN:-}" ]; then
+            echo "::error::EAS smoke build is blocked: configure the EXPO_TOKEN repository secret."
+            exit 1
+          fi
 
       - name: Checkout
-        if: ${{ secrets.EXPO_TOKEN != '' }}
         uses: actions/checkout@v7
 
       - name: Set up Node.js (pinned in .node-version)
-        if: ${{ secrets.EXPO_TOKEN != '' }}
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
 
+      - name: Verify the project and build profile
+        env:
+          EAS_PROFILE: ${{ inputs.profile }}
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const { expo } = require('./app.json');
+          const { dependencies } = require('./package.json');
+          const profile = process.env.EAS_PROFILE;
+
+          if (profile !== 'internal' && profile !== 'development') {
+            console.error('::error::Choose the internal or development smoke build profile.');
+            process.exit(1);
+          }
+          if (!expo.extra?.eas?.projectId) {
+            console.error('::error::Link the app to its authorized EAS project before running this workflow.');
+            process.exit(1);
+          }
+          if (profile === 'development' && !dependencies?.['expo-dev-client']) {
+            console.error('::error::The development profile requires expo-dev-client. Use internal for a standalone preview.');
+            process.exit(1);
+          }
+          NODE
+
       - name: Install EAS CLI
-        if: ${{ secrets.EXPO_TOKEN != '' }}
-        run: npm install -g eas-cli
+        run: npm install --prefix "$RUNNER_TEMP/eas-cli" --no-audit --no-fund --save-exact eas-cli@28.5.0
 
       - name: Run EAS build (no wait)
-        if: ${{ secrets.EXPO_TOKEN != '' }}
         run: |
-          eas build \
+          "$RUNNER_TEMP/eas-cli/node_modules/.bin/eas" build \
             --platform ios \
-            --profile "${{ github.event.inputs.profile }}" \
+            --profile "$EAS_PROFILE" \
             --non-interactive \
             --no-wait
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_PROFILE: ${{ inputs.profile }}
