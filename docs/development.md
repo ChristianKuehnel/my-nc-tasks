@@ -645,41 +645,47 @@ information, task content, or logs. Review any details before posting them.
 
 `eas.json` defines three build profiles (Phase 0.6):
 
-| Profile       | Purpose                                                           | Key options                                                                                                      |
-| ------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `development` | Native development client (iterating on code with native modules) | `developmentClient: true`, `distribution: internal`, channel `development`                                       |
-| `internal`    | TestFlight internal preview builds                                | `distribution: internal`, channel `internal`                                                                     |
-| `production`  | App Store submission                                              | `distribution: store`, channel `production` (`submit.production` runs `eas submit` against TestFlight/App Store) |
+| Profile       | Purpose                                                           | Key options                                                                                              |
+| ------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `development` | Native development client (iterating on code with native modules) | `developmentClient: true`, `distribution: internal`, channel `development`                               |
+| `internal`    | Standalone iPhone preview for registered devices                  | `distribution: internal`, channel `internal`; the smoke workflow defaults to this profile                |
+| `production`  | TestFlight and App Store builds                                   | `distribution: store`, channel `production` (`submit.production` uploads the build to App Store Connect) |
 
 `appVersionSource: remote` lets EAS manage the iOS build number.
 
 **Expo Go vs. dev client:** day-to-day development uses Expo Go (no
-build required, see above). The `development` profile is only needed
-once the project uses native modules that Expo Go does not ship.
+build required, see above). The `development` profile needs
+`expo-dev-client`, which this project does not currently include. Use
+`internal` to install a signed preview without starting Metro.
 
 ### Accounts and credentials (never committed)
 
 - **Expo account** (free tier supports EAS Build) and an access token
   exposed as the repository secret `EXPO_TOKEN`.
+- Link the app to the authorized Expo project before running CI. The
+  project ID is stored as `expo.extra.eas.projectId` in `app.json`; it is
+  an identifier, not the access token.
 - **Apple Developer Program** account ($99/year) for signing,
   TestFlight, and App Store submission. EAS can use Apple credentials
   stored in the Expo dashboard (remote signing) or your local
   `~/Library/Keychains`/CI credentials (local signing) — nothing is
   stored in this repository.
-- **Device registration** for ad-hoc/TestFlight internal testing is
-  handled via TestFlight (Apple manages device UDIDs for internal
-  testers); no manual provisioning profiles are required with EAS
-  remote signing.
+- An **ad hoc preview** with the `internal` profile requires the test
+  iPhone to be registered and included in the provisioning profile.
+- **TestFlight** uses a `production` store build uploaded to App Store
+  Connect. TestFlight testers do not register an iPhone UDID.
 
 ### Triggering builds from Linux
 
-- **Manually:** `pnpm dlx eas-cli build --platform ios --profile
-internal` (requires `EXPO_TOKEN` in the environment).
+- **Manually:** `pnpm dlx eas-cli@28.5.0 build --platform ios --profile
+internal` (requires authorized Expo access and Apple signing).
 - **Via CI:** the `EAS smoke build` workflow
   (`.github/workflows/eas-smoke-build.yml`, manual dispatch, profile
-  choice). It fails fast with instructions when `EXPO_TOKEN` is not
-  set, and runs `eas build --no-wait` otherwise — the build continues
-  in the EAS cloud and is tracked in the Expo dashboard.
+  choice). It checks the token, project link, and profile before invoking
+  a pinned EAS CLI. The CI build is non-interactive: the Apple signing
+  assets must already be configured for the selected profile. After a
+  successful dispatch, the build continues in EAS and is tracked in the
+  Expo dashboard.
 
 Build costs are controlled by the account holder. The native
 build/install step of the Phase 0 gate was **explicitly waived by the
