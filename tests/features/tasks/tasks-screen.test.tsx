@@ -42,12 +42,18 @@ jest.mock('@/services/notifications/task-reminders', () => ({
 }));
 
 jest.mock('@/services/storage/read-cache', () => ({
-  readCache: { readLists: jest.fn(), readTasks: jest.fn(), writeTasks: jest.fn() },
+  readCache: {
+    readLists: jest.fn(),
+    readTasks: jest.fn(),
+    readTaskSnapshot: jest.fn(),
+    writeTaskSnapshot: jest.fn(),
+  },
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'mock-uid' }));
 jest.mock('@/services/caldav', () => ({
   ...jest.requireActual('@/services/caldav'),
   listTasks: jest.fn(),
+  refreshTaskSnapshot: jest.fn(),
   discoverCalendars: jest.fn(),
   moveTask: jest.fn(),
   createTask: jest.fn(),
@@ -87,7 +93,20 @@ const reminderKey = {
 beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(readCache.readTasks).mockResolvedValue(null);
+  jest.mocked(readCache.readTaskSnapshot).mockImplementation(async (account, listUrl) => {
+    const tasks = await readCache.readTasks(account, listUrl);
+    return tasks ? { tasks, syncToken: null } : null;
+  });
   jest.mocked(service.listTasks).mockResolvedValue([item]);
+  jest
+    .mocked(service.refreshTaskSnapshot)
+    .mockImplementation(async (account, list, deps, snapshot) => {
+      const options = deps?.fetchImpl || deps?.timeoutMs ? deps : undefined;
+      return {
+        tasks: await service.listTasks(account, list, options, snapshot?.tasks ?? null),
+        syncToken: 'https://example.test/sync-token',
+      };
+    });
   jest.mocked(taskEditQueue.list).mockResolvedValue([]);
 });
 
@@ -290,7 +309,7 @@ it('shows saved tasks while refreshing and uses a warning if Nextcloud is unreac
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByText(/fetch failed/)).toBeNull();
   expect(open).toBeOnTheScreen();
-  expect(readCache.writeTasks).not.toHaveBeenCalled();
+  expect(readCache.writeTaskSnapshot).not.toHaveBeenCalled();
 });
 
 it('explains a connection failure when there is no saved snapshot', async () => {
@@ -368,6 +387,39 @@ it('does not show two warnings when both syncing and refreshing fail offline', a
   expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
 });
 
+it('uses the stored sync token on opening and the new token on a manual refresh', async () => {
+  const cached = {
+    syncToken: 'https://example.test/old',
+    fullSyncAt: 1,
+    tasks: [{ ...item, etag: null, syncRevision: item.etag }],
+  };
+  const fresh = { syncToken: 'https://example.test/next', fullSyncAt: 2, tasks: [item] };
+  jest.mocked(readCache.readTaskSnapshot).mockResolvedValue(cached);
+  jest.mocked(service.refreshTaskSnapshot).mockResolvedValue(fresh);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  const refresh = await screen.findByRole('button', { name: 'Refresh tasks' });
+  expect(service.refreshTaskSnapshot).toHaveBeenNthCalledWith(
+    1,
+    session,
+    calendar,
+    { signal: expect.anything() },
+    cached,
+  );
+  expect(readCache.writeTaskSnapshot).toHaveBeenCalledWith(
+    session,
+    calendar.url,
+    fresh,
+    expect.any(Number),
+    expect.anything(),
+  );
+  await fireEvent.press(refresh);
+  expect(service.refreshTaskSnapshot).toHaveBeenNthCalledWith(2, session, calendar, undefined, {
+    ...cached,
+    syncToken: fresh.syncToken,
+    fullSyncAt: fresh.fullSyncAt,
+  });
+});
+
 it('preserves the last successful snapshot when a manual refresh fails', async () => {
   let failRequest!: (error: Error) => void;
   jest
@@ -397,7 +449,7 @@ it('preserves the last successful snapshot when a manual refresh fails', async (
   failRequest(new Error('The server returned an incomplete task report.'));
   expect(await screen.findByRole('alert')).toHaveTextContent(/incomplete task report/);
   expect(open).toBeOnTheScreen();
-  expect(readCache.writeTasks).toHaveBeenCalledTimes(1);
+  expect(readCache.writeTaskSnapshot).toHaveBeenCalledTimes(1);
 });
 
 it('adds a task offline and shows it once as a normal row without a network write', async () => {
@@ -977,7 +1029,7 @@ it.each([false, true])(
     );
     expect(service.updateTask).not.toHaveBeenCalled();
     expect(removeTaskReminder).not.toHaveBeenCalled();
-    expect(readCache.writeTasks).not.toHaveBeenCalled();
+    expect(readCache.writeTaskSnapshot).not.toHaveBeenCalled();
     if (!wasCompleted) {
       await fireEvent.press(
         await screen.findByRole('button', { name: 'Completed tasks (1)', expanded: false }),

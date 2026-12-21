@@ -6,6 +6,7 @@ export { buildMkCalendarBody, calendarSlug, createCalendar } from './collections
 export type { CreateCalendarDeps, CreateCalendarResult } from './collections';
 export {
   listTasks,
+  refreshTaskSnapshot,
   readTask,
   createTask,
   createSubtask,

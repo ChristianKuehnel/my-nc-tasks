@@ -368,6 +368,13 @@ credentials. Set `NC_TEST_TASK_DOWNLOADS=1` and keep `NC_TEST_CREATE=0` to
 also check batched task downloads. The dedicated account needs a readable
 task list containing at least one task. The check compares a REPORT body
 to GET without printing task contents and reports only aggregate counts.
+For incremental refresh (#176), tests cover unchanged tokens, updates,
+deletions, invalid-token recovery, a truncated response and an ETag race.
+The Nextcloud 35 test verifies one REPORT for an unchanged task-only
+list, a changed-resource multiget after an edit, inventory confirmation
+of a removal, and a rebuild that matches the full list after rejecting
+a token. A task moved out and back must remain in the result even when
+Nextcloud reports a deletion.
 If an iPhone refresh rejects a task URL, copy only the bracketed
 `DAV-…` code shown in the error. It identifies the request phase and the
 failed URL check without disclosing the actual DAV href. Do not share raw

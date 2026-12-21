@@ -21,7 +21,7 @@ iPhone or server result applies only to the workflow that was tested.
 | **0 — Bootstrap** | Public repository, PR workflow, pinned Linux tooling, CI, and Expo Go. Hello World and Fast Refresh verified on a physical iPhone on 2026-11-20. EAS build profiles and a smoke workflow are configured. | The native build/install step was waived for the bootstrap gate. A signed build and device install are still required for native distribution. |
 | **1 — Nextcloud basics** | Login Flow v2, MFA and session restore, CalDAV discovery, owned/shared lists, permission-aware mutations, user sharing, and Trash/Restore where supported. Core workflows verified on iPhone and with Nextcloud 35.0.3. | Broader server-version and sharing coverage; see the [compatibility matrix](docs/development.md#phase-1-compatibility-and-verification) for the exact results and limits. |
 | **2 — Tasks and UI** | Task CRUD, metadata and iOS date/time controls, safe repeat-rule editing, same-list subtasks, smart views, sorting, and cross-list moves: individual tasks including offline queueing, plus recoverable moves of complete task groups. | Drag-and-drop, starting group moves offline, and cross-list relationship discovery. Further icon/layout polish is tracked in [#133](https://github.com/ChristianKuehnel/my-nc-tasks/issues/133). |
-| **3 — Offline and reminders** | SQLite snapshots; cached reads and queued creates, basic edits, completion, reopening and deletion of supported saved tasks; automatic foreground replay with conditional writes and field-level resolution of edit conflicts. Regular lists show local changes without routine sync status. One-time iOS reminders work offline, including foreground banners. | Sync-token refresh and invalid-token recovery, and further resilience tests. Device verification of several merged changes is still pending (below). |
+| **3 — Offline and reminders** | SQLite snapshots; incremental refresh and invalid-token recovery for task-only lists; cached reads and queued creates, basic edits, completion, reopening and deletion of supported saved tasks; automatic foreground replay with conditional writes and field-level resolution of edit conflicts. Regular lists show local changes without routine sync status. One-time iOS reminders work offline, including foreground banners. | Further resilience tests. Device verification of several merged changes is still pending (below). |
 | **4 — Native iOS and release** | EAS configuration and release instructions exist. CI validates the Expo project and exports an iOS JS bundle. | Signed native build and device install, background-sync implementation and validation, TestFlight, release audit, and App Store submission ([#134](https://github.com/ChristianKuehnel/my-nc-tasks/issues/134)). |
 
 ### Phase 3 verification and next work
@@ -39,9 +39,7 @@ iPhone or server result applies only to the workflow that was tested.
   The [development guide](docs/development.md#queued-edits-phase-34-77)
   contains the device test procedures.
 - **Next implementation work:** finish the resilience checks, including
-  reconnect conflicts and interrupted replay;
-  add incremental CalDAV refresh
-  where sync tokens are supported. Continue UI polish separately.
+  reconnect conflicts and interrupted replay. Continue UI polish separately.
 - **Native gate:** a signed iPhone build is needed for an offline cold-start
   test and iOS background execution. Obtain explicit approval and the required
   Expo/Apple access before signing or using paid resources. No TestFlight or
@@ -297,6 +295,7 @@ release authorization.
 - **PR 3.1 — SQLite schema/migrations:** persistent list/task snapshots, account isolation, revisions/ETags, and pending operations. Using persisted sync cursors belongs to the incremental refresh work in 3.3.
 - **PR 3.2 — Offline-first repository/UI:** read and edit cached lists and tasks without internet; local changes immediately visible.
 - **PR 3.3 — Synchronization engine:** full/incremental CalDAV sync, sync tokens where supported, ETags, remote deletion, invalid-token recovery, deduplication and retry/backoff, prevent concurrent sync runs.
+  - **Incremental task refresh (#176):** persist the complete task snapshot and token together, fetch only changed bodies for task-only lists, and rebuild after a rejected token.
   - **First slice (#67):** batch full task downloads and reuse saved bodies with matching strong ETags; replace snapshots only after complete refreshes.
   - **Startup refresh (#60):** warm readable task lists while the overview remains usable. Foreground only, with task navigation taking priority. Sync tokens remain separate.
 - **PR 3.4 — Mutation queue and conflict resolution:** queued offline changes, conditional writes, no silent overwrites, deterministic conflict tests and recovery.
