@@ -142,12 +142,39 @@ describe('ListsScreen', () => {
     const createList = jest.fn(async () => true);
     await renderScreen({ createList });
 
-    await fireEvent.press(screen.getByLabelText('Create a new task list'));
+    const add = screen.getByRole('button', { name: 'Create a new task list' });
+    expect(add).toHaveStyle({ minWidth: 44, minHeight: 44 });
+    expect(screen.queryByText('+ New list')).toBeNull();
+    await fireEvent.press(add);
     expect(screen.getByLabelText('New list name')).toBeDefined();
 
     await fireEvent.changeText(screen.getByLabelText('New list name'), 'Work');
     await fireEvent.press(screen.getByLabelText('Create list'));
     expect(createList).toHaveBeenCalledWith('Work');
+  });
+
+  it('groups the named Smart views with distinct icons and accessible touch targets', async () => {
+    const open = jest.fn();
+    jest.mocked(useColorScheme).mockReturnValue('dark');
+    mockUseLists.mockReturnValue(listsResult({}));
+    await render(<ListsScreen session={SESSION} onOpenSmartView={open} />);
+
+    for (const [view, icon] of [
+      ['Today', 'calendar-today'],
+      ['Scheduled', 'calendar-clock'],
+      ['All', 'format-list-bulleted'],
+      ['Important', 'flag-outline'],
+    ]) {
+      const tile = screen.getByRole('button', { name: `Open ${view} smart view` });
+      expect(tile).toHaveStyle({ minHeight: 44, backgroundColor: '#f8fafc' });
+      expect(screen.getByText(view)).toBeOnTheScreen();
+      expect(MaterialCommunityIcons).toHaveBeenCalledWith(
+        expect.objectContaining({ name: icon, color: '#2563eb' }),
+        undefined,
+      );
+      await fireEvent.press(tile);
+      expect(open).toHaveBeenLastCalledWith(view);
+    }
   });
 
   it('does not call createList for an empty name', async () => {
@@ -251,7 +278,8 @@ describe('ListsScreen', () => {
     ]);
     await fireEvent.press(screen.getByRole('button', { name: 'Deleted lists' }));
     expect(screen.queryByText('Tasks')).toBeNull();
-    expect(screen.getByText('Deleted lists')).toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: 'Deleted lists' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Create a new task list' })).toBeNull();
     await fireEvent.press(screen.getByLabelText('Restore Old list'));
     await fireEvent.press(screen.getByLabelText('Confirm restore list'));
     expect(restoreList).toHaveBeenCalledWith(trashed.url);

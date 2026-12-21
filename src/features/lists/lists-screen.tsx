@@ -1,5 +1,5 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -20,6 +20,13 @@ import type { AuthSession } from '@/services/nextcloud/types';
 import { smartViews, type SmartView } from '@/features/tasks/smart-views';
 import { TaskIconButton } from '@/features/tasks/task-icon-button';
 import { useLists, type UseListsResult } from './use-lists';
+
+const smartViewIcons = {
+  Today: 'calendar-today',
+  Scheduled: 'calendar-clock',
+  All: 'format-list-bulleted',
+  Important: 'flag-outline',
+} as const satisfies Record<SmartView, ComponentProps<typeof MaterialCommunityIcons>['name']>;
 
 interface ListsScreenProps {
   session: AuthSession;
@@ -124,23 +131,33 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
   }
 
   const hasLists = lists.owned.length > 0 || lists.shared.length > 0;
+  const viewingTrash = !lists.isCached && lists.trashSupported && showTrash;
 
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.headerRow}>
-          <Text style={styles.title} accessibilityRole="header">
-            Task lists
+          {viewingTrash && (
+            <TaskIconButton
+              icon="back"
+              appearance="light"
+              label="Back to task lists"
+              disabled={busy}
+              onPress={() => setShowTrash(false)}
+            />
+          )}
+          <Text style={[styles.title, styles.headerTitle]} accessibilityRole="header">
+            {viewingTrash ? 'Deleted lists' : 'Task lists'}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Create a new task list"
-            style={({ pressed }) => [styles.newButton, pressed ? styles.pressed : null]}
-            onPress={openCreate}
-            disabled={busy || lists.isCached}
-          >
-            <Text style={styles.newButtonText}>+ New list</Text>
-          </Pressable>
+          {!viewingTrash && (
+            <TaskIconButton
+              icon="add"
+              appearance="light"
+              label="Create a new task list"
+              onPress={openCreate}
+              disabled={busy || lists.isCached}
+            />
+          )}
         </View>
 
         {lists.reminderCleanupFailed && (
@@ -165,42 +182,43 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
             )}
           </View>
         )}
-        {!lists.isCached && lists.trashSupported && showTrash ? (
-          <>
-            <TaskIconButton
-              icon="back"
-              appearance="light"
-              label="Back to task lists"
-              disabled={busy}
-              onPress={() => setShowTrash(false)}
-            />
-            <Section title="Deleted lists">
-              {lists.trashed.length === 0 && (
-                <Text style={styles.emptyText}>No deleted lists.</Text>
-              )}
-              {lists.trashed.map((calendar) => (
-                <ListRow
-                  key={calendar.url}
-                  name={calendar.displayName}
-                  busy={busy}
-                  onRestore={() => setDialog({ kind: 'restore', calendar })}
-                />
-              ))}
-            </Section>
-          </>
+        {viewingTrash ? (
+          <View style={styles.sectionList}>
+            {lists.trashed.length === 0 && <Text style={styles.emptyText}>No deleted lists.</Text>}
+            {lists.trashed.map((calendar) => (
+              <ListRow
+                key={calendar.url}
+                name={calendar.displayName}
+                busy={busy}
+                onRestore={() => setDialog({ kind: 'restore', calendar })}
+              />
+            ))}
+          </View>
         ) : (
           <>
             {onOpenSmartView && (
               <Section title="Smart views">
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <View style={styles.smartViews}>
                   {smartViews.map((view) => (
-                    <RowButton
+                    <Pressable
                       key={view}
-                      label={view}
+                      accessibilityRole="button"
                       accessibilityLabel={`Open ${view} smart view`}
+                      accessibilityState={{ disabled: busy }}
                       disabled={busy}
                       onPress={() => onOpenSmartView(view)}
-                    />
+                      style={({ pressed }) => [styles.smartButton, pressed && styles.pressed]}
+                    >
+                      <MaterialCommunityIcons
+                        name={smartViewIcons[view]}
+                        size={22}
+                        color={busy ? '#64748b' : '#2563eb'}
+                        accessible={false}
+                      />
+                      <Text style={[styles.smartLabel, busy && styles.smartLabelDisabled]}>
+                        {view}
+                      </Text>
+                    </Pressable>
                   ))}
                 </View>
               </Section>
@@ -948,19 +966,35 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 8,
   },
-  newButton: {
-    borderRadius: 10,
-    backgroundColor: '#2563eb',
-    paddingHorizontal: 14,
+  headerTitle: { flex: 1 },
+  smartViews: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  smartButton: {
+    flexBasis: '47%',
+    flexGrow: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#f8fafc',
+    paddingHorizontal: 12,
     paddingVertical: 8,
   },
-  newButtonText: {
-    color: '#ffffff',
+  smartLabel: {
+    flexShrink: 1,
+    color: '#111827',
     fontWeight: '600',
     fontSize: 14,
   },
+  smartLabelDisabled: { color: '#64748b' },
   empty: {
     paddingVertical: 32,
     alignItems: 'center',

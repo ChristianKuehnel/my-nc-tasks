@@ -449,7 +449,10 @@ Opening a readable active list uses the discovered collection and the
 authenticated session in memory. The list overview, tasks, and task
 editor have separate native stack entries so iOS back gestures reveal
 the correct previous screen. Task screens and the Trash view use an
-iOS-style back chevron. Task-list rows use the same outline icons as
+iOS-style back chevron. The overview header uses a plus to create a list;
+the Deleted lists header groups its back chevron with its title. Today,
+Scheduled, All and Important are labeled icon tiles in a two-column
+group. Task-list rows use the same outline icons as
 Nextcloud Tasks for rename, share, and move to Trash, and a broken-link
 icon for unsubscribe. The icons sit close together to give list names
 more room, without shrinking the 44-point touch targets or removing

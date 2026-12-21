@@ -125,6 +125,10 @@ loading, finds no lists, or reports an error.
 Once the lists load, create a uniquely named test list and confirm it
 appears without leaving the screen.
 Tap an active list name to open its tasks (Phase 2.6).
+In **Task lists**, use the header plus to open **New task list**. Verify
+the four Smart view tiles each open their named destination, including
+with larger iOS text size. Open **Deleted lists** and go back using the
+chevron beside its title.
 With iOS Dark Mode on, check that the pencil, share, and trash icons are
 visible on the light list overview. Tap the pencil next to an owned list
 and check that the **Rename list** dialog opens.
