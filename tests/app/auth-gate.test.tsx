@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { useColorScheme } from 'react-native';
+import { Linking, useColorScheme } from 'react-native';
 
 jest.mock('react-native', () => {
   const actual = jest.requireActual('react-native');
@@ -45,6 +45,7 @@ describe('RootScreen (auth gate)', () => {
     jest.clearAllMocks();
     jest.mocked(useColorScheme).mockReturnValue('light');
   });
+  afterEach(() => jest.restoreAllMocks());
 
   it.each([
     ['light', '#111827', '#475569', '#ffffff', '#2563eb'],
@@ -105,5 +106,16 @@ describe('RootScreen (auth gate)', () => {
     expect(screen.queryByText(/Hello World/)).toBeNull();
     await fireEvent.press(screen.getByLabelText('Log out'));
     expect(logout).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the fixed public feedback link without attaching session details', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    mockUseAuth.mockReturnValue(authResult({ status: 'authenticated', session: SESSION }));
+    await render(<RootScreen />);
+    const feedback = screen.getByRole('link', { name: 'Send feedback on GitHub' });
+    expect(feedback).toHaveStyle({ minHeight: 44 });
+    await fireEvent.press(feedback);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith('https://github.com/ChristianKuehnel/my-nc-tasks/issues/new');
   });
 });
