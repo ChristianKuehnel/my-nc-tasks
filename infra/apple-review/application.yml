@@ -1,0 +1,10 @@
+---
+- name: Install Nextcloud and verify its public endpoints
+  hosts: review_vm
+  gather_facts: false
+  become: true
+  vars:
+    review_directory: /opt/my-nc-tasks-review
+  tasks:
+    - name: Configure Nextcloud and load sample tasks
+      ansible.builtin.import_tasks: nextcloud.yml

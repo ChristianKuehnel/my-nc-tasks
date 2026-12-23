@@ -3,11 +3,14 @@
   ansible.builtin.wait_for_connection:
     timeout: 300
 
+- name: Let the Ubuntu cloud image finish bootstrapping
+  ansible.builtin.command: cloud-init status --wait
+  changed_when: false
+
 - name: Install Docker and Compose
   ansible.builtin.apt:
     name: [docker.io, docker-compose-v2]
     update_cache: true
-    cache_valid_time: 3600
     lock_timeout: 180
 
 - name: Enable the Docker service

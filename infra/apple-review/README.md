@@ -57,6 +57,23 @@ task. Confirm the new value independently using the Nextcloud Tasks web UI.
 Rerun `site.yml` and confirm it preserves the edit. Do not send the
 administrator account or real task data to reviewers.
 
+## Configure a VM that is already reserved for review
+
+If Always Free capacity prevents launching a new VM, the same application
+setup can use an existing **dedicated Ubuntu OCI VM**. Start from a clean
+installation. Give it public IPv4, allow TCP 80/443 from the internet, and
+restrict SSH to the operator. Set `review_existing_instance_id` to its
+instance OCID in `local/review.yml`, then run:
+
+```sh
+ansible-playbook -i localhost, configure-existing.yml
+```
+
+This playbook checks the selected OCI instance and runs the same installation,
+verification and handoff as `site.yml`. It does not create, reimage, stop or
+delete OCI resources. The lifecycle playbooks below only manage resources
+created by `site.yml`; manage a pre-existing instance separately in OCI.
+
 ## Stop and remove
 
 ```sh

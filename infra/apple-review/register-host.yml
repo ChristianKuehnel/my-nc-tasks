@@ -1,0 +1,11 @@
+---
+- name: Register the review host for configuration
+  ansible.builtin.add_host:
+    name: review_vm
+    ansible_host: '{{ review_ipv4 }}'
+    ansible_user: ubuntu
+    ansible_ssh_private_key_file: '{{ review_ssh_private_key | expanduser }}'
+    ansible_ssh_common_args: >-
+      -o StrictHostKeyChecking=accept-new
+      -o UserKnownHostsFile={{ (playbook_dir ~ '/local/known_hosts') | quote }}
+    review_host: "{{ review_ipv4 | replace('.', '-') }}.sslip.io"

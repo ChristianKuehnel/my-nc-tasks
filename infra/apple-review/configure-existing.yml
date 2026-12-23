@@ -1,0 +1,58 @@
+---
+- name: Select a pre-existing, dedicated Ubuntu OCI instance
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    OCI_CONFIG_FILE: "{{ review_oci_config | default('~/.oci/config') | expanduser }}"
+    OCI_CONFIG_PROFILE: "{{ review_oci_profile | default('DEFAULT') }}"
+  tasks:
+    - name: Read and validate local settings
+      ansible.builtin.import_tasks: common.yml
+
+    - name: Require the explicit instance OCID in the local settings
+      ansible.builtin.assert:
+        that: review_existing_instance_id | default('') is match('^ocid1\.instance\.oc1\.[a-z0-9-]+\.[a-z0-9]{20,}$')
+
+    - name: Look up the selected OCI instance
+      oracle.oci.oci_compute_instance_facts:
+        instance_id: '{{ review_existing_instance_id }}'
+      register: existing_instance
+
+    - name: Check that the selected instance is running in the expected compartment
+      ansible.builtin.assert:
+        that:
+          - existing_instance.instances | length == 1
+          - existing_instance.instances[0].compartment_id == review_compartment_id
+          - existing_instance.instances[0].lifecycle_state == 'RUNNING'
+
+    - name: Find the selected instance's network attachment
+      oracle.oci.oci_compute_vnic_attachment_facts:
+        compartment_id: '{{ review_compartment_id }}'
+        instance_id: '{{ review_existing_instance_id }}'
+      register: existing_attachments
+
+    - name: Require one attached VNIC
+      ansible.builtin.assert:
+        that: existing_vnics | length == 1
+      vars:
+        existing_vnics: "{{ existing_attachments.vnic_attachments | selectattr('lifecycle_state', 'equalto', 'ATTACHED') | list }}"
+
+    - name: Look up the attached VNIC and its public IP
+      oracle.oci.oci_network_vnic_facts:
+        vnic_id: "{{ (existing_attachments.vnic_attachments | selectattr('lifecycle_state', 'equalto', 'ATTACHED') | first).vnic_id }}"
+      register: existing_vnic
+
+    - name: Require a primary interface with public IPv4
+      ansible.builtin.assert:
+        that:
+          - existing_vnic.vnic.is_primary
+          - (existing_vnic.vnic.public_ip | default('', true)) is match('^(\d{1,3}\.){3}\d{1,3}$')
+
+    - name: Register the review host for configuration
+      ansible.builtin.import_tasks: register-host.yml
+      vars:
+        review_ipv4: '{{ existing_vnic.vnic.public_ip }}'
+
+- name: Install and verify the review application
+  ansible.builtin.import_playbook: application.yml

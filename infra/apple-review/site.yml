@@ -26,22 +26,9 @@
       ansible.builtin.import_tasks: cloud.yml
 
     - name: Register the review host for configuration
-      ansible.builtin.add_host:
-        name: review_vm
-        ansible_host: '{{ ipv4.public_ip.ip_address }}'
-        ansible_user: ubuntu
-        ansible_ssh_private_key_file: '{{ review_ssh_private_key | expanduser }}'
-        ansible_ssh_common_args: >-
-          -o StrictHostKeyChecking=accept-new
-          -o UserKnownHostsFile={{ (playbook_dir ~ '/local/known_hosts') | quote }}
-        review_host: "{{ ipv4.public_ip.ip_address | replace('.', '-') }}.sslip.io"
+      ansible.builtin.import_tasks: register-host.yml
+      vars:
+        review_ipv4: '{{ ipv4.public_ip.ip_address }}'
 
-- name: Install Nextcloud and verify its public endpoints
-  hosts: review_vm
-  gather_facts: false
-  become: true
-  vars:
-    review_directory: /opt/my-nc-tasks-review
-  tasks:
-    - name: Configure Nextcloud and load sample tasks
-      ansible.builtin.import_tasks: nextcloud.yml
+- name: Install and verify the review application
+  ansible.builtin.import_playbook: application.yml
