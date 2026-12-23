@@ -1,5 +1,8 @@
 # my-nc-tasks Privacy Policy
 
+This policy applies to versions of my-nc-tasks offered to external testers
+and through the App Store.
+
 ## Nextcloud and data on your iPhone
 
 my-nc-tasks connects directly to the Nextcloud server you choose. It opens that
@@ -24,27 +27,16 @@ server-side data in Nextcloud.
 ## Distribution, diagnostics, and feedback
 
 The app has no advertising, advertising tracking, or separate analytics SDK.
-Expo EAS is used to build the app. Builds made with Expo Update disabled
-receive new versions through TestFlight or the App Store, without contacting
-Expo for updates at runtime. Apple operates those services and may provide
-crash reports, diagnostics, or feedback according to your settings and
+Expo EAS is used to build the app. The app does not contact Expo for updates
+at runtime. New versions are delivered through TestFlight or the App Store.
+Apple operates those services and may provide crash reports, diagnostics, or
+feedback according to your settings and
 [Apple's privacy policy](https://www.apple.com/legal/privacy/).
 
 The **Send feedback on GitHub** link opens the project's public issue form.
 The app does not attach credentials, task contents, or logs. If you submit
 feedback on GitHub, the information you choose to post is governed by
 [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
-
-### Earlier TestFlight build: 0.1.0 (build 1)
-
-The initial TestFlight build uses Expo Update. When it checks for updates,
-Expo receives the IP address, a random installation identifier, and technical
-information about the build and update. After a launch failure, a short error
-message and failed update identifiers may also be sent. Expo uses this data
-for update delivery, usage measurement, and diagnostics. Expo says it retains
-the launch error text in raw request logs for three days and does not use
-this data for advertising or tracking. See
-[Expo Update's privacy disclosures](https://docs.expo.dev/eas-update/store-privacy-declarations/).
 
 ## Contact
 
