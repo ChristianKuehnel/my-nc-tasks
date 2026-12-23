@@ -7,6 +7,9 @@ services:
       TRUSTED_PROXIES: 172.30.195.2
       OVERWRITEPROTOCOL: https
       OVERWRITECLIURL: https://{{ review_host }}
+    networks:
+      default:
+        ipv4_address: 172.30.195.3
     volumes:
       - nextcloud:/var/www/html
   caddy:
