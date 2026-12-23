@@ -35,6 +35,15 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "6430ef1c-78e5-4d77-adab-157dc7fa93a0"
+      }
+    },
+    "owner": "christiankuehnel",
+    "updates": {
+      "enabled": false
     }
   }
 }
