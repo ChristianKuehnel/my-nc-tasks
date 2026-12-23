@@ -12,8 +12,8 @@ direction and manual verification on a physical iPhone and a Nextcloud server.
 
 > **Development status:** The app runs on a physical iPhone through Expo Go.
 > Core list and task features are implemented. Offline work and foreground sync
-> are usable today; further resilience testing and native iOS distribution
-> are still ahead. There is no standalone iOS release yet.
+> are usable today. A signed build has been verified through TestFlight.
+> Further resilience testing is planned; there is no public App Store release yet.
 
 ## What works today
 
@@ -74,12 +74,13 @@ for the full workflow.
 ## EAS Build and distribution
 
 [`eas.json`](eas.json) defines a development-client profile, an internal
-distribution profile, and a store distribution profile. The configuration
-is in place, but a signed native build has not yet been verified on an iPhone,
-and the app is not on TestFlight or the App Store. Native distribution
-requires Expo and Apple Developer accounts; credentials stay outside this
-repository. See the [EAS build guide](docs/development.md#eas-builds-and-distribution)
-for provisioning, signing, and cost details.
+distribution profile, and a store distribution profile. A signed TestFlight
+build runs on a physical iPhone. Native distribution requires Expo and Apple
+Developer accounts; credentials stay outside this repository. See the
+[EAS build guide](docs/development.md#eas-builds-and-distribution) for provisioning,
+signing, and cost details.
+
+See the [Privacy Policy](PRIVACY.md) for what the app stores and sends.
 
 ## Nextcloud
 

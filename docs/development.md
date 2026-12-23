@@ -645,13 +645,18 @@ information, task content, or logs. Review any details before posting them.
 
 `eas.json` defines three build profiles (Phase 0.6):
 
-| Profile       | Purpose                                                           | Key options                                                                                              |
-| ------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `development` | Native development client (iterating on code with native modules) | `developmentClient: true`, `distribution: internal`, channel `development`                               |
-| `internal`    | Standalone iPhone preview for registered devices                  | `distribution: internal`, channel `internal`; the smoke workflow defaults to this profile                |
-| `production`  | TestFlight and App Store builds                                   | `distribution: store`, channel `production` (`submit.production` uploads the build to App Store Connect) |
+| Profile       | Purpose                                                           | Key options                                                                        |
+| ------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `development` | Native development client (iterating on code with native modules) | `developmentClient: true`, `distribution: internal`                                |
+| `internal`    | Standalone iPhone preview for registered devices                  | `distribution: internal`; the smoke workflow defaults to this profile              |
+| `production`  | TestFlight and App Store builds                                   | `distribution: store` (`submit.production` uploads the build to App Store Connect) |
 
 `appVersionSource: remote` lets EAS manage the iOS build number.
+
+EAS Build is used to compile and sign the app. The installed app does not use
+Expo Update; deliver changes in a new TestFlight or App Store build. The first
+TestFlight build (0.1.0, build 1) still checks Expo Update until replaced.
+See the [Privacy Policy](../PRIVACY.md).
 
 **Expo Go vs. dev client:** day-to-day development uses Expo Go (no
 build required, see above). The `development` profile needs
