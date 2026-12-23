@@ -1,2 +1,5 @@
 allowBuilds:
   '@parcel/watcher': true
+overrides:
+  # jsdom in the Jest Expo preset still resolves an affected parse5 7.x.
+  'parse5@>=7.0.0 <8.1.1': 8.1.1
