@@ -654,9 +654,8 @@ information, task content, or logs. Review any details before posting them.
 `appVersionSource: remote` lets EAS manage the iOS build number.
 
 EAS Build is used to compile and sign the app. The installed app does not use
-Expo Update; deliver changes in a new TestFlight or App Store build. The first
-TestFlight build (0.1.0, build 1) still checks Expo Update until replaced.
-See the [Privacy Policy](../PRIVACY.md).
+Expo Update; deliver changes in a new TestFlight or App Store build. See the
+[Privacy Policy](../PRIVACY.md).
 
 **Expo Go vs. dev client:** day-to-day development uses Expo Go (no
 build required, see above). The `development` profile needs
