@@ -1,0 +1,41 @@
+---
+- name: Check the public HTTPS certificate and installed Nextcloud status
+  ansible.builtin.uri:
+    url: 'https://{{ review_host }}/status.php'
+    status_code: 200
+  register: review_http
+  until: review_http.status == 200 and (review_http.json.installed | default(false))
+  retries: 30
+  delay: 10
+  delegate_to: localhost
+  become: false
+
+- name: Check the Login Flow v2 start endpoint used by the app
+  ansible.builtin.uri:
+    url: 'https://{{ review_host }}/index.php/login/v2'
+    method: POST
+    headers:
+      User-Agent: my-nc-tasks-review-check
+    status_code: 200
+  register: review_login
+  failed_when: >-
+    review_login.status != 200 or
+    not review_login.json.login.startswith('https://' ~ review_host ~ '/') or
+    not review_login.json.poll.endpoint.startswith('https://' ~ review_host ~ '/')
+  no_log: true
+  delegate_to: localhost
+  become: false
+
+- name: Verify the demo password and access to the user's public CalDAV home
+  ansible.builtin.uri:
+    url: "https://{{ review_host }}/remote.php/dav/calendars/{{ hostvars['localhost'].review_username }}/"
+    method: PROPFIND
+    headers:
+      Depth: '0'
+    url_username: "{{ hostvars['localhost'].review_username }}"
+    url_password: "{{ hostvars['localhost'].review_password }}"
+    force_basic_auth: true
+    status_code: 207
+  no_log: true
+  delegate_to: localhost
+  become: false

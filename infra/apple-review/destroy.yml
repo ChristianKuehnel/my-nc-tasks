@@ -1,0 +1,57 @@
+---
+- name: Remove the dedicated review deployment
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    OCI_CONFIG_FILE: "{{ review_oci_config | default('~/.oci/config') | expanduser }}"
+    OCI_CONFIG_PROFILE: "{{ review_oci_profile | default('DEFAULT') }}"
+  tasks:
+    - name: Read and validate local settings
+      ansible.builtin.import_tasks: common.yml
+
+    - name: Require explicit confirmation for the named deployment
+      ansible.builtin.assert:
+        that: destroy_confirmation | default('') == review_name
+        fail_msg: 'To delete the named demo VM and data, supply -e destroy_confirmation={{ review_name }}.'
+
+    - name: Locate the dedicated instance
+      ansible.builtin.import_tasks: find-instance.yml
+
+    - name: Locate the tagged review VCN
+      oracle.oci.oci_network_vcn_facts:
+        compartment_id: '{{ review_compartment_id }}'
+        display_name: '{{ review_name }}'
+      register: review_vcn_search
+
+    - name: Locate the tagged review address
+      oracle.oci.oci_network_public_ip_facts:
+        compartment_id: '{{ review_compartment_id }}'
+        display_name: '{{ review_name }}'
+        scope: REGION
+        lifetime: RESERVED
+      register: review_address_search
+
+    - name: Terminate the tagged review instance and its boot volume
+      oracle.oci.oci_compute_instance:
+        instance_id: '{{ item.id }}'
+        preserve_boot_volume: false
+        state: absent
+      loop: '{{ review_instances }}'
+      loop_control:
+        label: '{{ item.display_name }}'
+
+    - name: Release the tagged reserved IPv4 address
+      oracle.oci.oci_network_public_ip:
+        public_ip_id: '{{ item.id }}'
+        state: absent
+      loop: "{{ review_address_search.public_ips | selectattr('freeform_tags', 'equalto', review_tags) | list }}"
+      loop_control:
+        label: '{{ item.display_name }}'
+
+    - name: Remove network resources inside the tagged review VCN
+      ansible.builtin.include_tasks: destroy-network.yml
+      loop: "{{ review_vcn_search.vcns | selectattr('freeform_tags', 'equalto', review_tags) | list }}"
+      loop_control:
+        loop_var: review_network
+        label: '{{ review_network.display_name }}'

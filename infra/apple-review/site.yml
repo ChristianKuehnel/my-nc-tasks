@@ -1,0 +1,34 @@
+---
+- name: Provision a dedicated OCI review server
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    OCI_CONFIG_FILE: "{{ review_oci_config | default('~/.oci/config') | expanduser }}"
+    OCI_CONFIG_PROFILE: "{{ review_oci_profile | default('DEFAULT') }}"
+  tasks:
+    - name: Read and validate local settings
+      ansible.builtin.import_tasks: common.yml
+
+    - name: Check Always Free capacity before provisioning
+      ansible.builtin.command:
+        argv:
+          - '{{ ansible_playbook_python }}'
+          - '{{ playbook_dir }}/free_capacity.py'
+          - '{{ review_oci_config | expanduser }}'
+          - '{{ review_oci_profile }}'
+          - '{{ review_compartment_id }}'
+          - '{{ review_name }}'
+          - '{{ review_memory_gb | string }}'
+      changed_when: false
+
+    - name: Provision the cloud resources
+      ansible.builtin.import_tasks: cloud.yml
+
+    - name: Register the review host for configuration
+      ansible.builtin.import_tasks: register-host.yml
+      vars:
+        review_ipv4: '{{ ipv4.public_ip.ip_address }}'
+
+- name: Install and verify the review application
+  ansible.builtin.import_playbook: application.yml

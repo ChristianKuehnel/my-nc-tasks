@@ -1,0 +1,202 @@
+---
+- name: Wait for SSH on the review VM
+  ansible.builtin.wait_for_connection:
+    timeout: 300
+
+- name: Let the Ubuntu cloud image finish bootstrapping
+  ansible.builtin.command: cloud-init status --wait
+  changed_when: false
+
+- name: Install Docker and Compose
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose-v2]
+    update_cache: true
+    lock_timeout: 180
+
+- name: Enable the Docker service
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Create the application directory
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: directory
+    mode: '0755'
+  loop: ['{{ review_directory }}', '{{ review_directory }}/proxy']
+
+- name: Install the Compose and Caddy configuration
+  ansible.builtin.template:
+    src: '{{ item.template }}'
+    dest: '{{ review_directory }}/{{ item.destination }}'
+    mode: '0644'
+  loop:
+    - { template: compose.yml.j2, destination: compose.yml }
+    - { template: Caddyfile.j2, destination: proxy/Caddyfile }
+  register: review_config
+
+- name: Start the review containers
+  ansible.builtin.command: docker compose up -d --wait
+  args:
+    chdir: '{{ review_directory }}'
+  register: review_compose
+  changed_when: review_compose.stderr is search('Created|Started|Recreated')
+
+- name: Reload Caddy if the configuration changed
+  ansible.builtin.command: docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+  args:
+    chdir: '{{ review_directory }}'
+  when: review_config.changed
+  changed_when: true
+
+- name: Wait for the Nextcloud files to be initialized
+  ansible.builtin.command: docker compose exec -T --user www-data nextcloud php occ status --output=json
+  args:
+    chdir: '{{ review_directory }}'
+  register: review_status
+  changed_when: false
+  until: review_status.rc == 0
+  retries: 45
+  delay: 4
+
+- name: Initialize Nextcloud with SQLite
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - exec
+      - -T
+      - --user
+      - www-data
+      - nextcloud
+      - php
+      - occ
+      - maintenance:install
+      - --database=sqlite
+      - --admin-user=admin
+      - "--admin-pass={{ hostvars['localhost'].review_admin_password }}"
+    chdir: '{{ review_directory }}'
+  when: not (review_status.stdout | from_json).installed
+  no_log: true
+  changed_when: true
+
+- name: Read the configured public hostname
+  ansible.builtin.command: docker compose exec -T --user www-data nextcloud php occ config:system:get trusted_domains 1
+  args:
+    chdir: '{{ review_directory }}'
+  register: review_domain_config
+  changed_when: false
+  failed_when: review_domain_config.rc not in [0, 1]
+
+- name: Trust the public review hostname
+  ansible.builtin.command:
+    argv:
+      [
+        docker,
+        compose,
+        exec,
+        -T,
+        --user,
+        www-data,
+        nextcloud,
+        php,
+        occ,
+        'config:system:set',
+        trusted_domains,
+        '1',
+        '--value={{ review_host }}',
+      ]
+    chdir: '{{ review_directory }}'
+  when: review_domain_config.stdout | trim != review_host
+  changed_when: true
+
+- name: Check whether Nextcloud Tasks is enabled
+  ansible.builtin.command: docker compose exec -T --user www-data nextcloud php occ app:list --output=json
+  args:
+    chdir: '{{ review_directory }}'
+  register: review_apps
+  changed_when: false
+
+- name: Install and enable Nextcloud Tasks
+  ansible.builtin.command: docker compose exec -T --user www-data nextcloud php occ app:enable tasks
+  args:
+    chdir: '{{ review_directory }}'
+  when: "'tasks' not in (review_apps.stdout | from_json).enabled"
+  changed_when: true
+
+- name: Check whether the review account exists
+  ansible.builtin.command:
+    argv:
+      [
+        docker,
+        compose,
+        exec,
+        -T,
+        --user,
+        www-data,
+        nextcloud,
+        php,
+        occ,
+        'user:info',
+        "{{ hostvars['localhost'].review_username }}",
+      ]
+    chdir: '{{ review_directory }}'
+  register: review_account
+  changed_when: false
+  failed_when: review_account.rc != 0 and 'not found' not in review_account.stdout | lower and 'not found' not in review_account.stderr | lower
+
+- name: Create a non-admin review account without replacing an existing password
+  ansible.builtin.command:
+    argv:
+      [
+        docker,
+        compose,
+        exec,
+        -T,
+        --env,
+        OC_PASS,
+        --user,
+        www-data,
+        nextcloud,
+        php,
+        occ,
+        'user:add',
+        --password-from-env,
+        "{{ hostvars['localhost'].review_username }}",
+      ]
+    chdir: '{{ review_directory }}'
+  environment:
+    OC_PASS: "{{ hostvars['localhost'].review_password }}"
+  when: review_account.rc != 0
+  no_log: true
+  changed_when: true
+
+- name: Check the sample-data marker on the VM
+  ansible.builtin.stat:
+    path: '{{ review_directory }}/seeded'
+  register: review_seed
+
+- name: Verify the public HTTPS and authenticated endpoints
+  ansible.builtin.import_tasks: verify-endpoints.yml
+
+- name: Seed the two example lists once
+  ansible.builtin.include_tasks: seed.yml
+  when: not review_seed.stat.exists
+
+- name: Write the local reviewer handoff without the password
+  ansible.builtin.copy:
+    dest: '{{ playbook_dir }}/local/apple-review.md'
+    mode: '0600'
+    content: |
+      # my-nc-tasks review
+
+      Server URL: https://{{ review_host }}
+      Username: {{ hostvars['localhost'].review_username }}
+
+      Enter the server URL in my-nc-tasks, sign in with the review account,
+      and grant the app access. Open Task lists to see the writable Review
+      checklist and Example errands lists. Try editing and completing a task.
+      Enter the password from local/review.yml directly in App Store Connect.
+  delegate_to: localhost
+  become: false

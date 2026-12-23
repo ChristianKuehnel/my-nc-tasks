@@ -679,6 +679,10 @@ build required, see above). The `development` profile needs
 - **TestFlight** uses a `production` store build uploaded to App Store
   Connect. TestFlight testers do not register an iPhone UDID.
 
+For Apple's account-based review, see the
+[isolated Nextcloud demo server](../infra/apple-review/README.md) for deployment,
+handoff, and verification.
+
 ### Triggering builds from Linux
 
 - **Manually:** `pnpm dlx eas-cli@28.5.0 build --platform ios --profile

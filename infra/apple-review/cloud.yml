@@ -1,0 +1,138 @@
+---
+- name: Create a dedicated virtual network
+  oracle.oci.oci_network_vcn:
+    state: present
+    compartment_id: '{{ review_compartment_id }}'
+    display_name: '{{ review_name }}'
+    freeform_tags: '{{ review_tags }}'
+    key_by: [display_name, freeform_tags]
+    cidr_blocks: [10.80.0.0/24]
+  register: review_vcn
+
+- name: Create the Internet gateway
+  oracle.oci.oci_network_internet_gateway:
+    compartment_id: '{{ review_compartment_id }}'
+    vcn_id: '{{ review_vcn.vcn.id }}'
+    display_name: '{{ review_name }}'
+    freeform_tags: '{{ review_tags }}'
+    key_by: [display_name, freeform_tags]
+    is_enabled: true
+  register: review_gateway
+
+- name: Route the isolated subnet to the Internet
+  oracle.oci.oci_network_route_table:
+    compartment_id: '{{ review_compartment_id }}'
+    vcn_id: '{{ review_vcn.vcn.id }}'
+    display_name: '{{ review_name }}'
+    freeform_tags: '{{ review_tags }}'
+    key_by: [display_name, freeform_tags]
+    route_rules:
+      - destination: 0.0.0.0/0
+        destination_type: CIDR_BLOCK
+        network_entity_id: '{{ review_gateway.internet_gateway.id }}'
+  register: review_routes
+
+- name: Allow public web traffic and SSH from the operator only
+  oracle.oci.oci_network_security_list:
+    compartment_id: '{{ review_compartment_id }}'
+    vcn_id: '{{ review_vcn.vcn.id }}'
+    display_name: '{{ review_name }}'
+    freeform_tags: '{{ review_tags }}'
+    key_by: [display_name, freeform_tags]
+    ingress_security_rules:
+      - protocol: '6'
+        source: '{{ review_ssh_source }}'
+        tcp_options:
+          destination_port_range: { min: 22, max: 22 }
+      - protocol: '6'
+        source: 0.0.0.0/0
+        tcp_options:
+          destination_port_range: { min: 80, max: 80 }
+      - protocol: '6'
+        source: 0.0.0.0/0
+        tcp_options:
+          destination_port_range: { min: 443, max: 443 }
+    egress_security_rules:
+      - protocol: all
+        destination: 0.0.0.0/0
+  register: review_firewall
+
+- name: Create the public subnet
+  oracle.oci.oci_network_subnet:
+    compartment_id: '{{ review_compartment_id }}'
+    vcn_id: '{{ review_vcn.vcn.id }}'
+    display_name: '{{ review_name }}'
+    freeform_tags: '{{ review_tags }}'
+    key_by: [display_name, freeform_tags]
+    cidr_block: 10.80.0.0/24
+    route_table_id: '{{ review_routes.route_table.id }}'
+    security_list_ids: ['{{ review_firewall.security_list.id }}']
+    prohibit_public_ip_on_vnic: false
+  register: review_subnet
+
+- name: Find a compatible Oracle platform image
+  oracle.oci.oci_compute_image_facts:
+    compartment_id: '{{ review_compartment_id }}'
+    operating_system: Canonical Ubuntu
+    operating_system_version: '24.04'
+    shape: VM.Standard.A1.Flex
+    sort_by: TIMECREATED
+    sort_order: DESC
+  register: review_images
+
+- name: Require an Ubuntu 24.04 Arm image
+  ansible.builtin.assert:
+    that: review_ubuntu_images | length > 0
+  vars:
+    review_ubuntu_images: "{{ review_images.images | selectattr('display_name', 'match', '^Canonical-Ubuntu-24\\.04-aarch64-') | list }}"
+
+- name: Provision the Always Free A1 instance
+  oracle.oci.oci_compute_instance:
+    compartment_id: '{{ review_compartment_id }}'
+    availability_domain: '{{ review_availability_domain }}'
+    display_name: '{{ review_name }}'
+    freeform_tags: '{{ review_tags }}'
+    key_by: [display_name, freeform_tags]
+    shape: VM.Standard.A1.Flex
+    shape_config:
+      ocpus: 1
+      memory_in_gbs: '{{ review_memory_gb }}'
+    source_details:
+      source_type: image
+      image_id: "{{ (review_images.images | selectattr('display_name', 'match', '^Canonical-Ubuntu-24\\.04-aarch64-') | first).id }}"
+      boot_volume_size_in_gbs: 50
+      boot_volume_vpus_per_gb: 10
+    create_vnic_details:
+      subnet_id: '{{ review_subnet.subnet.id }}'
+      assign_public_ip: false
+    metadata:
+      ssh_authorized_keys: "{{ lookup('ansible.builtin.file', review_ssh_public_key | expanduser) }}"
+  register: review_instance
+
+- name: Start the instance if it was stopped
+  oracle.oci.oci_compute_instance_actions:
+    instance_id: '{{ review_instance.instance.id }}'
+    action: start
+  when: review_instance.instance.lifecycle_state == 'STOPPED'
+
+- name: Find the new instance's network attachment
+  oracle.oci.oci_compute_vnic_attachment_facts:
+    compartment_id: '{{ review_compartment_id }}'
+    instance_id: '{{ review_instance.instance.id }}'
+  register: review_attachments
+
+- name: Find the primary private address
+  oracle.oci.oci_network_private_ip_facts:
+    vnic_id: "{{ (review_attachments.vnic_attachments | selectattr('lifecycle_state', 'equalto', 'ATTACHED') | first).vnic_id }}"
+  register: review_private_ips
+
+- name: Assign a reserved IPv4 address to the review instance
+  oracle.oci.oci_network_public_ip:
+    compartment_id: '{{ review_compartment_id }}'
+    display_name: '{{ review_name }}'
+    freeform_tags: '{{ review_tags }}'
+    key_by: [display_name, freeform_tags]
+    lifetime: RESERVED
+    scope: REGION
+    private_ip_id: "{{ (review_private_ips.private_ips | selectattr('is_primary') | first).id }}"
+  register: ipv4

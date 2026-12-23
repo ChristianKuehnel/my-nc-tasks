@@ -1,0 +1,23 @@
+---
+- name: Stop the review instance while keeping its disk and public IP
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    OCI_CONFIG_FILE: "{{ review_oci_config | default('~/.oci/config') | expanduser }}"
+    OCI_CONFIG_PROFILE: "{{ review_oci_profile | default('DEFAULT') }}"
+  tasks:
+    - name: Read and validate local settings
+      ansible.builtin.import_tasks: common.yml
+
+    - name: Locate the dedicated instance
+      ansible.builtin.import_tasks: find-instance.yml
+
+    - name: Shut down the review instance
+      oracle.oci.oci_compute_instance_actions:
+        instance_id: '{{ item.id }}'
+        action: softstop
+      loop: '{{ review_instances }}'
+      loop_control:
+        label: '{{ item.display_name }}'
+      when: item.lifecycle_state != 'STOPPED'
