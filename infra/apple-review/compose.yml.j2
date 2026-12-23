@@ -1,0 +1,35 @@
+services:
+  nextcloud:
+    image: nextcloud:35.0.3-apache
+    restart: unless-stopped
+    environment:
+      APACHE_DISABLE_REWRITE_IP: '1'
+      TRUSTED_PROXIES: 172.30.195.2
+      OVERWRITEPROTOCOL: https
+      OVERWRITECLIURL: https://{{ review_host }}
+    volumes:
+      - nextcloud:/var/www/html
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    networks:
+      default:
+        ipv4_address: 172.30.195.2
+    volumes:
+      - ./proxy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.195.0/24
+
+volumes:
+  nextcloud:
+  caddy-data:
+  caddy-config:

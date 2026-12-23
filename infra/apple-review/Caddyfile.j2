@@ -1,0 +1,4 @@
+{{ review_host }} {
+    redir /.well-known/caldav /remote.php/dav/ 301
+    reverse_proxy nextcloud:80
+}

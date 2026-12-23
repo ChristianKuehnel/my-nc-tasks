@@ -1,0 +1,32 @@
+---
+- name: Verify the public review deployment without changing cloud resources
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    OCI_CONFIG_FILE: "{{ review_oci_config | default('~/.oci/config') | expanduser }}"
+    OCI_CONFIG_PROFILE: "{{ review_oci_profile | default('DEFAULT') }}"
+  tasks:
+    - name: Read and validate local settings
+      ansible.builtin.import_tasks: common.yml
+
+    - name: Find the reserved review IPv4 address
+      oracle.oci.oci_network_public_ip_facts:
+        compartment_id: '{{ review_compartment_id }}'
+        display_name: '{{ review_name }}'
+        scope: REGION
+        lifetime: RESERVED
+      register: review_address_search
+
+    - name: Require exactly one tagged review address
+      ansible.builtin.assert:
+        that: review_addresses | length == 1
+      vars:
+        review_addresses: "{{ review_address_search.public_ips | selectattr('freeform_tags', 'equalto', review_tags) | list }}"
+
+    - name: Determine the public DNS name
+      ansible.builtin.set_fact:
+        review_host: "{{ (review_address_search.public_ips | selectattr('freeform_tags', 'equalto', review_tags) | first).ip_address | replace('.', '-') }}.sslip.io"
+
+    - name: Verify the public HTTPS and authenticated endpoints
+      ansible.builtin.import_tasks: verify-endpoints.yml

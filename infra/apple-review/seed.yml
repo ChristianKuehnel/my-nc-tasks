@@ -1,0 +1,92 @@
+---
+- name: Prepare stable sample list and task identifiers
+  ansible.builtin.set_fact:
+    demo_calendars:
+      - id: review-checklist
+        title: Review checklist
+      - id: example-errands
+        title: Example errands
+    demo_tasks:
+      - { list: review-checklist, id: open, title: Open the task list }
+      - { list: review-checklist, id: edit, title: Edit a sample task }
+      - { list: review-checklist, id: complete, title: Mark a task complete }
+      - { list: example-errands, id: apples, title: Pick up apples }
+      - { list: example-errands, id: books, title: Return library books }
+    demo_dav: "https://{{ review_host }}/remote.php/dav/calendars/{{ hostvars['localhost'].review_username }}"
+
+- name: Create the writable VTODO calendars and sample tasks
+  delegate_to: localhost
+  become: false
+  no_log: true
+  module_defaults:
+    ansible.builtin.uri:
+      url_username: "{{ hostvars['localhost'].review_username }}"
+      url_password: "{{ hostvars['localhost'].review_password }}"
+      force_basic_auth: true
+      follow_redirects: none
+  block:
+    - name: Check whether each example calendar already exists
+      ansible.builtin.uri:
+        url: '{{ demo_dav }}/{{ item.id }}/'
+        method: PROPFIND
+        headers: { Depth: '0' }
+        status_code: [207, 404]
+      loop: '{{ demo_calendars }}'
+      register: demo_calendar_checks
+
+    - name: Create only missing calendars
+      ansible.builtin.uri:
+        url: '{{ demo_dav }}/{{ item.item.id }}/'
+        method: MKCALENDAR
+        headers: { Content-Type: 'application/xml; charset=utf-8' }
+        body: |
+          <cal:mkcalendar xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
+            <d:set><d:prop>
+              <d:displayname>{{ item.item.title }}</d:displayname>
+              <cal:supported-calendar-component-set><cal:comp name="VTODO"/></cal:supported-calendar-component-set>
+            </d:prop></d:set>
+          </cal:mkcalendar>
+        status_code: 201
+      loop: '{{ demo_calendar_checks.results }}'
+      when: item.status == 404
+      changed_when: true
+
+    - name: Create sample tasks with an if-absent precondition
+      ansible.builtin.uri:
+        url: '{{ demo_dav }}/{{ item.list }}/{{ item.id }}.ics'
+        method: PUT
+        headers:
+          Content-Type: 'text/calendar; charset=utf-8'
+          If-None-Match: '*'
+        body: "{{ calendar_lines | join('\r\n') ~ '\r\n' }}"
+        status_code: [201, 412]
+      vars:
+        calendar_lines:
+          - BEGIN:VCALENDAR
+          - VERSION:2.0
+          - PRODID:-//my-nc-tasks//Apple Review Demo//EN
+          - BEGIN:VTODO
+          - 'UID:{{ item.list }}-{{ item.id }}@mync-review'
+          - DTSTAMP:20260101T120000Z
+          - 'SUMMARY:{{ item.title }}'
+          - STATUS:NEEDS-ACTION
+          - END:VTODO
+          - END:VCALENDAR
+      loop: '{{ demo_tasks }}'
+      register: demo_seed_result
+      changed_when: demo_seed_result.status == 201
+
+    - name: Confirm every fixture is readable before recording the seed
+      ansible.builtin.uri:
+        url: '{{ demo_dav }}/{{ item.list }}/{{ item.id }}.ics'
+        status_code: 200
+        return_content: true
+      loop: '{{ demo_tasks }}'
+      register: demo_read
+      failed_when: demo_read.status != 200 or 'BEGIN:VTODO' not in demo_read.content
+
+- name: Record that the sample data was seeded
+  ansible.builtin.copy:
+    dest: '{{ review_directory }}/seeded'
+    content: "Initial demo data created. Subsequent deployments preserve reviewer changes.\n"
+    mode: '0600'

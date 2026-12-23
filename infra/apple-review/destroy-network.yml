@@ -1,0 +1,65 @@
+---
+- name: Find the named subnet inside the review VCN
+  oracle.oci.oci_network_subnet_facts:
+    compartment_id: '{{ review_compartment_id }}'
+    vcn_id: '{{ review_network.id }}'
+    display_name: '{{ review_name }}'
+  register: review_subnet_search
+
+- name: Remove the tagged review subnet
+  oracle.oci.oci_network_subnet:
+    subnet_id: '{{ item.id }}'
+    state: absent
+  loop: "{{ review_subnet_search.subnets | selectattr('freeform_tags', 'equalto', review_tags) | list }}"
+  loop_control:
+    label: '{{ item.display_name }}'
+
+- name: Find the named route table inside the review VCN
+  oracle.oci.oci_network_route_table_facts:
+    compartment_id: '{{ review_compartment_id }}'
+    vcn_id: '{{ review_network.id }}'
+    display_name: '{{ review_name }}'
+  register: review_route_search
+
+- name: Remove the tagged review route table
+  oracle.oci.oci_network_route_table:
+    rt_id: '{{ item.id }}'
+    state: absent
+  loop: "{{ review_route_search.route_tables | selectattr('freeform_tags', 'equalto', review_tags) | list }}"
+  loop_control:
+    label: '{{ item.display_name }}'
+
+- name: Find the named security list inside the review VCN
+  oracle.oci.oci_network_security_list_facts:
+    compartment_id: '{{ review_compartment_id }}'
+    vcn_id: '{{ review_network.id }}'
+    display_name: '{{ review_name }}'
+  register: review_security_search
+
+- name: Remove the tagged review security list
+  oracle.oci.oci_network_security_list:
+    security_list_id: '{{ item.id }}'
+    state: absent
+  loop: "{{ review_security_search.security_lists | selectattr('freeform_tags', 'equalto', review_tags) | list }}"
+  loop_control:
+    label: '{{ item.display_name }}'
+
+- name: Find the named gateway inside the review VCN
+  oracle.oci.oci_network_internet_gateway_facts:
+    compartment_id: '{{ review_compartment_id }}'
+    vcn_id: '{{ review_network.id }}'
+    display_name: '{{ review_name }}'
+  register: review_gateway_search
+
+- name: Remove the tagged review gateway
+  oracle.oci.oci_network_internet_gateway:
+    ig_id: '{{ item.id }}'
+    state: absent
+  loop: "{{ review_gateway_search.internet_gateways | selectattr('freeform_tags', 'equalto', review_tags) | list }}"
+  loop_control:
+    label: '{{ item.display_name }}'
+
+- name: Remove the empty review VCN
+  oracle.oci.oci_network_vcn:
+    vcn_id: '{{ review_network.id }}'
+    state: absent

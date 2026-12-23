@@ -1,0 +1,14 @@
+---
+- name: Look up only the named review instance
+  oracle.oci.oci_compute_instance_facts:
+    compartment_id: '{{ review_compartment_id }}'
+    display_name: '{{ review_name }}'
+  register: review_instance_search
+
+- name: Select the live instance tagged for this deployment
+  ansible.builtin.set_fact:
+    review_instances: "{{ review_instance_search.instances | rejectattr('lifecycle_state', 'equalto', 'TERMINATED') | selectattr('freeform_tags', 'equalto', review_tags) | list }}"
+
+- name: Refuse to act on an ambiguous instance
+  ansible.builtin.assert:
+    that: review_instances | length <= 1
