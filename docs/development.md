@@ -129,9 +129,10 @@ In **Task lists**, use the header plus to open **New task list**. Verify
 the four Smart view tiles each open their named destination, including
 with larger iOS text size. Open **Deleted lists** and go back using the
 chevron beside its title.
-With iOS Dark Mode on, check that the pencil, share, and trash icons are
-visible on the light list overview. Tap the pencil next to an owned list
-and check that the **Rename list** dialog opens.
+Switch iOS between Light and Dark while **Task lists** is open. Check that
+the list overview, Smart views, and **Deleted lists** follow the device
+appearance and that text and row actions are readable. Open **Rename list**
+and **Share** and check the dialogs and input fields in Dark Mode.
 
 ### Phase 2.6: task screen on iPhone
 

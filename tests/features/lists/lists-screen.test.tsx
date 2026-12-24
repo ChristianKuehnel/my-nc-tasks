@@ -166,10 +166,10 @@ describe('ListsScreen', () => {
       ['Important', 'flag-outline'],
     ]) {
       const tile = screen.getByRole('button', { name: `Open ${view} smart view` });
-      expect(tile).toHaveStyle({ minHeight: 44, backgroundColor: '#f8fafc' });
-      expect(screen.getByText(view)).toBeOnTheScreen();
+      expect(tile).toHaveStyle({ minHeight: 44, backgroundColor: '#1e293b' });
+      expect(screen.getByText(view)).toHaveStyle({ color: '#f8fafc' });
       expect(MaterialCommunityIcons).toHaveBeenCalledWith(
-        expect.objectContaining({ name: icon, color: '#2563eb' }),
+        expect.objectContaining({ name: icon, color: '#93c5fd' }),
         undefined,
       );
       await fireEvent.press(tile);
@@ -312,9 +312,33 @@ describe('ListsScreen', () => {
     }
   });
 
-  it('uses dark list action icons on the light overview even in system dark mode', async () => {
+  it('follows changes to system appearance without resetting the open list dialog', async () => {
+    const { rerender } = await renderScreen({
+      trashSupported: true,
+      sharingSupported: true,
+      mutationError: 'The server refused the change.',
+    });
+    expect(screen.root).toHaveStyle({ backgroundColor: '#ffffff' });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Rename Tasks' }));
+    await fireEvent.changeText(screen.getByLabelText('New list name'), 'Edited list name');
+
     jest.mocked(useColorScheme).mockReturnValue('dark');
-    await renderScreen({ trashSupported: true, sharingSupported: true });
+    jest.mocked(MaterialCommunityIcons).mockClear();
+    await rerender(<ListsScreen session={SESSION} />);
+
+    expect(screen.root).toHaveStyle({ backgroundColor: '#0f172a' });
+    expect(screen.getByRole('header', { name: 'Task lists' })).toHaveStyle({ color: '#f8fafc' });
+    expect(screen.getByText('Shared with you · read-only')).toHaveStyle({ color: '#cbd5e1' });
+    expect(screen.getByRole('header', { name: 'Rename list' }).parent).toHaveStyle({
+      backgroundColor: '#1e293b',
+    });
+    expect(screen.getByDisplayValue('Edited list name')).toHaveStyle({
+      color: '#f8fafc',
+      borderColor: '#94a3b8',
+    });
+    expect(screen.getByText('The server refused the change.')).toHaveStyle({ color: '#fca5a5' });
+
     for (const name of [
       'pencil-outline',
       'share-variant-outline',
@@ -322,12 +346,24 @@ describe('ListsScreen', () => {
       'link-off',
     ]) {
       expect(MaterialCommunityIcons).toHaveBeenCalledWith(
-        expect.objectContaining({ name, color: '#111827' }),
+        expect.objectContaining({ name, color: '#f8fafc' }),
         undefined,
       );
     }
-    await fireEvent.press(screen.getByRole('button', { name: 'Rename Tasks' }));
-    expect(screen.getByRole('header', { name: 'Rename list' })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel renaming a list' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Deleted lists' }));
+    expect(screen.root).toHaveStyle({ backgroundColor: '#0f172a' });
+    expect(screen.getByRole('header', { name: 'Deleted lists' })).toHaveStyle({ color: '#f8fafc' });
+  });
+
+  it.each([
+    ['loading', 'Loading your task lists…', '#cbd5e1'],
+    ['error', 'Could not load your task lists.', '#fca5a5'],
+  ] as const)('uses the dark palette in the %s state', async (status, message, color) => {
+    jest.mocked(useColorScheme).mockReturnValue('dark');
+    await renderScreen({ status, owned: [], shared: [] });
+    expect(screen.root).toHaveStyle({ backgroundColor: '#0f172a' });
+    expect(screen.getByText(message)).toHaveStyle({ color });
   });
 
   it('refuses to offer delete for a shared list', async () => {

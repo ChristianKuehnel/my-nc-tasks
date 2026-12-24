@@ -17,6 +17,7 @@ import type { CreateCalendarDeps } from '@/services/caldav/collections';
 import type { CalendarShare, SharePrincipal } from '@/services/caldav/sharing';
 import type { CalDAVCalendar } from '@/services/caldav/types';
 import type { AuthSession } from '@/services/nextcloud/types';
+import { useAuthColors } from '@/features/auth/use-auth-colors';
 import { smartViews, type SmartView } from '@/features/tasks/smart-views';
 import { TaskIconButton } from '@/features/tasks/task-icon-button';
 import { useLists, type UseListsResult } from './use-lists';
@@ -75,12 +76,16 @@ function shareSubtitle(shares: CalendarShare[]): string | null {
  * can only be unsubscribed, without changing the owner's data.
  */
 export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: ListsScreenProps) {
+  const colors = useAuthColors();
   const lists = useLists(toCredentials(session), options);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [showTrash, setShowTrash] = useState(false);
   const [draftName, setDraftName] = useState('');
 
   const busy = lists.isCreating || lists.isMutating;
+  const screenStyle = [styles.container, { backgroundColor: colors.background }];
+  const mutedText = { color: colors.muted };
+  const inputStyle = [styles.input, { color: colors.text, borderColor: colors.border }];
   const closeDialog = () => {
     setDialog(null);
     setDraftName('');
@@ -100,10 +105,10 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
 
   if (lists.status === 'loading') {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={screenStyle}>
         <View style={styles.center} accessibilityLiveRegion="polite">
-          <ActivityIndicator size="large" />
-          <Text style={styles.loadingText}>Loading your task lists…</Text>
+          <ActivityIndicator size="large" color={colors.action} />
+          <Text style={[styles.loadingText, mutedText]}>Loading your task lists…</Text>
         </View>
       </SafeAreaView>
     );
@@ -111,19 +116,25 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
 
   if (lists.status === 'error') {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={screenStyle}>
         <View style={styles.center}>
-          <Text style={styles.title} accessibilityRole="header">
+          <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">
             Task lists
           </Text>
-          <Text style={styles.errorText}>{lists.error ?? 'Could not load your task lists.'}</Text>
+          <Text style={[styles.errorText, { color: colors.error }]}>
+            {lists.error ?? 'Could not load your task lists.'}
+          </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Retry loading task lists"
-            style={({ pressed }) => [styles.retryButton, pressed ? styles.pressed : null]}
+            style={({ pressed }) => [
+              styles.retryButton,
+              { borderColor: colors.border },
+              pressed && styles.pressed,
+            ]}
             onPress={lists.refresh}
           >
-            <Text style={styles.retryText}>Retry</Text>
+            <Text style={[styles.retryText, { color: colors.text }]}>Retry</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -134,25 +145,26 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
   const viewingTrash = !lists.isCached && lists.trashSupported && showTrash;
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={screenStyle}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.headerRow}>
           {viewingTrash && (
             <TaskIconButton
               icon="back"
-              appearance="light"
               label="Back to task lists"
               disabled={busy}
               onPress={() => setShowTrash(false)}
             />
           )}
-          <Text style={[styles.title, styles.headerTitle]} accessibilityRole="header">
+          <Text
+            style={[styles.title, styles.headerTitle, { color: colors.text }]}
+            accessibilityRole="header"
+          >
             {viewingTrash ? 'Deleted lists' : 'Task lists'}
           </Text>
           {!viewingTrash && (
             <TaskIconButton
               icon="add"
-              appearance="light"
               label="Create a new task list"
               onPress={openCreate}
               disabled={busy || lists.isCached}
@@ -161,13 +173,13 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
         </View>
 
         {lists.reminderCleanupFailed && (
-          <Text accessibilityLiveRegion="polite" style={styles.emptyText}>
+          <Text accessibilityLiveRegion="polite" style={[styles.emptyText, mutedText]}>
             List change saved, but some task reminders may still ring on this iPhone.
           </Text>
         )}
         {lists.isCached && (
           <View>
-            <Text style={styles.emptyText}>
+            <Text style={[styles.emptyText, mutedText]}>
               {lists.error
                 ? 'Offline — showing saved lists.'
                 : 'Showing saved lists while refreshing.'}
@@ -184,7 +196,9 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
         )}
         {viewingTrash ? (
           <View style={styles.sectionList}>
-            {lists.trashed.length === 0 && <Text style={styles.emptyText}>No deleted lists.</Text>}
+            {lists.trashed.length === 0 && (
+              <Text style={[styles.emptyText, mutedText]}>No deleted lists.</Text>
+            )}
             {lists.trashed.map((calendar) => (
               <ListRow
                 key={calendar.url}
@@ -207,15 +221,21 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
                       accessibilityState={{ disabled: busy }}
                       disabled={busy}
                       onPress={() => onOpenSmartView(view)}
-                      style={({ pressed }) => [styles.smartButton, pressed && styles.pressed]}
+                      style={({ pressed }) => [
+                        styles.smartButton,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                        pressed && styles.pressed,
+                      ]}
                     >
                       <MaterialCommunityIcons
                         name={smartViewIcons[view]}
                         size={22}
-                        color={busy ? '#64748b' : '#2563eb'}
+                        color={busy ? colors.muted : colors.action}
                         accessible={false}
                       />
-                      <Text style={[styles.smartLabel, busy && styles.smartLabelDisabled]}>
+                      <Text
+                        style={[styles.smartLabel, { color: busy ? colors.muted : colors.text }]}
+                      >
                         {view}
                       </Text>
                     </Pressable>
@@ -225,7 +245,7 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
             )}
             {!hasLists && (
               <View style={styles.empty}>
-                <Text style={styles.emptyText}>
+                <Text style={[styles.emptyText, mutedText]}>
                   No task lists yet. Create your first list to get started.
                 </Text>
               </View>
@@ -303,10 +323,12 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
                 <MaterialCommunityIcons
                   name="trash-can-outline"
                   size={22}
-                  color={styles.rowButtonText.color}
+                  color={busy ? colors.muted : colors.text}
                   accessible={false}
                 />
-                <Text style={styles.rowButtonText}>Deleted lists</Text>
+                <Text style={[styles.rowButtonText, { color: busy ? colors.muted : colors.text }]}>
+                  Deleted lists
+                </Text>
               </Pressable>
             )}
           </>
@@ -343,9 +365,9 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
         >
           <TextInput
             accessibilityLabel="New list name"
-            style={styles.input}
+            style={inputStyle}
             placeholder="List name"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor={colors.muted}
             value={draftName}
             onChangeText={setDraftName}
             autoFocus
@@ -384,9 +406,9 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
         >
           <TextInput
             accessibilityLabel="New list name"
-            style={styles.input}
+            style={inputStyle}
             placeholder="List name"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor={colors.muted}
             value={draftName}
             onChangeText={setDraftName}
             autoFocus
@@ -473,9 +495,10 @@ interface SectionProps {
 }
 
 function Section({ title, children }: SectionProps) {
+  const colors = useAuthColors();
   return (
     <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+      <Text style={[styles.sectionTitle, { color: colors.muted }]}>{title}</Text>
       <View style={styles.sectionList}>{children}</View>
     </View>
   );
@@ -506,6 +529,8 @@ function ListRow({
   onUnsubscribe,
   onOpen,
 }: ListRowProps) {
+  const colors = useAuthColors();
+  const nameStyle = [styles.rowName, { color: colors.text }];
   const hasActions =
     onRename !== undefined ||
     onShare !== undefined ||
@@ -514,7 +539,11 @@ function ListRow({
     onRestore !== undefined ||
     onUnsubscribe !== undefined;
   return (
-    <View style={styles.row} accessibilityRole="listitem" accessibilityLabel={name}>
+    <View
+      style={[styles.row, { borderColor: colors.border }]}
+      accessibilityRole="listitem"
+      accessibilityLabel={name}
+    >
       <View style={styles.rowText}>
         {onOpen ? (
           <Pressable
@@ -524,13 +553,13 @@ function ListRow({
             onPress={onOpen}
             style={{ minHeight: 44, justifyContent: 'center' }}
           >
-            <Text style={styles.rowName}>{name}</Text>
+            <Text style={nameStyle}>{name}</Text>
           </Pressable>
         ) : (
-          <Text style={styles.rowName}>{name}</Text>
+          <Text style={nameStyle}>{name}</Text>
         )}
         {subtitle !== undefined && subtitle !== null && (
-          <Text style={styles.rowSubtitle}>{subtitle}</Text>
+          <Text style={[styles.rowSubtitle, { color: colors.muted }]}>{subtitle}</Text>
         )}
       </View>
       {hasActions && (
@@ -538,7 +567,6 @@ function ListRow({
           {onRename !== undefined && (
             <TaskIconButton
               icon="rename"
-              appearance="light"
               label={`Rename ${name}`}
               disabled={busy}
               onPress={onRename}
@@ -547,7 +575,6 @@ function ListRow({
           {onShare !== undefined && (
             <TaskIconButton
               icon="share"
-              appearance="light"
               label={`Share ${name}`}
               disabled={busy}
               onPress={onShare}
@@ -556,7 +583,6 @@ function ListRow({
           {onUnsubscribe !== undefined && (
             <TaskIconButton
               icon="unsubscribe"
-              appearance="light"
               label={`Unsubscribe from ${name}`}
               disabled={busy}
               onPress={onUnsubscribe}
@@ -574,7 +600,6 @@ function ListRow({
           {onTrash && (
             <TaskIconButton
               icon="trash"
-              appearance="light"
               label={`Move ${name} to Trash`}
               disabled={busy}
               onPress={onTrash}
@@ -603,19 +628,25 @@ interface RowButtonProps {
 }
 
 function RowButton({ label, accessibilityLabel, disabled, destructive, onPress }: RowButtonProps) {
+  const colors = useAuthColors();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [
         styles.rowButton,
-        destructive ? styles.rowButtonDestructive : null,
-        pressed ? styles.pressed : null,
+        { borderColor: destructive && !disabled ? colors.error : colors.border },
+        pressed && styles.pressed,
       ]}
       disabled={disabled}
       onPress={onPress}
     >
-      <Text style={[styles.rowButtonText, destructive ? styles.rowButtonTextDestructive : null]}>
+      <Text
+        style={[
+          styles.rowButtonText,
+          { color: disabled ? colors.muted : destructive ? colors.error : colors.text },
+        ]}
+      >
         {label}
       </Text>
     </Pressable>
@@ -630,17 +661,20 @@ interface DialogShellProps {
 }
 
 function DialogShell({ title, error, children, actions }: DialogShellProps) {
+  const colors = useAuthColors();
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.overlay}
     >
-      <View style={styles.dialog} accessibilityRole="dialog">
-        <Text style={styles.dialogTitle} accessibilityRole="header">
+      <View style={[styles.dialog, { backgroundColor: colors.surface }]} accessibilityRole="dialog">
+        <Text style={[styles.dialogTitle, { color: colors.text }]} accessibilityRole="header">
           {title}
         </Text>
         {children}
-        {error !== undefined && error !== null && <Text style={styles.mutationError}>{error}</Text>}
+        {error !== undefined && error !== null && (
+          <Text style={[styles.mutationError, { color: colors.error }]}>{error}</Text>
+        )}
         <View style={styles.dialogActions}>{actions}</View>
       </View>
     </KeyboardAvoidingView>
@@ -670,6 +704,7 @@ function ConfirmDialog({
   onCancel,
   onConfirm,
 }: ConfirmDialogProps) {
+  const colors = useAuthColors();
   return (
     <DialogShell
       title={title}
@@ -692,7 +727,7 @@ function ConfirmDialog({
         </>
       }
     >
-      <Text style={styles.dialogBody}>{message}</Text>
+      <Text style={[styles.dialogBody, { color: colors.text }]}>{message}</Text>
     </DialogShell>
   );
 }
@@ -714,25 +749,23 @@ function DialogButton({
   destructive,
   onPress,
 }: DialogButtonProps) {
+  const colors = useAuthColors();
+  const backgroundColor = destructive ? colors.error : primary ? colors.action : 'transparent';
+  const color = destructive ? colors.background : primary ? colors.actionText : colors.text;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [
         styles.dialogButton,
-        primary ? styles.dialogButtonPrimary : null,
-        destructive ? styles.dialogButtonDestructive : null,
-        disabled ? styles.dialogButtonDisabled : null,
-        pressed ? styles.pressed : null,
+        { backgroundColor: disabled ? colors.disabledAction : backgroundColor },
+        pressed && styles.pressed,
       ]}
       disabled={disabled}
       onPress={onPress}
     >
       <Text
-        style={[
-          styles.dialogButtonText,
-          primary || destructive ? styles.dialogButtonTextInverse : null,
-        ]}
+        style={[styles.dialogButtonText, { color: disabled ? colors.disabledActionText : color }]}
       >
         {label}
       </Text>
@@ -753,6 +786,7 @@ interface ShareDialogProps {
  * the `oc-resource-sharing` capability (the parent gates the entry point).
  */
 function ShareDialog({ lists, calendar, onClose }: ShareDialogProps) {
+  const colors = useAuthColors();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SharePrincipal[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -804,11 +838,13 @@ function ShareDialog({ lists, calendar, onClose }: ShareDialogProps) {
       }
     >
       <View style={styles.shareSection}>
-        <Text style={styles.shareSectionTitle}>
+        <Text style={[styles.sectionTitle, { color: colors.muted }]}>
           {shares.length === 0 ? 'Not shared yet' : 'Shared with'}
         </Text>
         {shares.length === 0 ? (
-          <Text style={styles.shareEmpty}>Add a person or group below to share this list.</Text>
+          <Text style={[styles.shareEmpty, { color: colors.muted }]}>
+            Add a person or group below to share this list.
+          </Text>
         ) : (
           <View style={styles.shareList}>
             {shares.map((share) => (
@@ -829,9 +865,9 @@ function ShareDialog({ lists, calendar, onClose }: ShareDialogProps) {
         <View style={styles.shareSearchInputRow}>
           <TextInput
             accessibilityLabel="Search people or groups to share with"
-            style={styles.shareSearchInput}
+            style={[styles.shareSearchInput, { color: colors.text, borderColor: colors.border }]}
             placeholder="Search people or groups"
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor={colors.muted}
             value={query}
             onChangeText={setQuery}
             autoCorrect={false}
@@ -848,7 +884,7 @@ function ShareDialog({ lists, calendar, onClose }: ShareDialogProps) {
 
         {isSearching && (
           <View style={styles.shareSearchStatus} accessibilityLiveRegion="polite">
-            <ActivityIndicator size="small" />
+            <ActivityIndicator size="small" color={colors.action} />
           </View>
         )}
 
@@ -879,10 +915,11 @@ interface ShareRowProps {
 }
 
 function ShareRow({ name, access, busy, onToggle, onRemove }: ShareRowProps) {
+  const colors = useAuthColors();
   const label = access === 'read' ? 'Read-only' : 'Read-write';
   return (
     <View style={styles.shareRow} accessibilityRole="listitem" accessibilityLabel={name}>
-      <Text style={styles.shareRowName}>{name}</Text>
+      <Text style={[styles.shareRowName, { color: colors.text }]}>{name}</Text>
       <View style={styles.shareRowActions}>
         <RowButton
           label={label}
@@ -910,9 +947,10 @@ interface SearchResultRowProps {
 }
 
 function SearchResultRow({ name, kind, busy, onAdd }: SearchResultRowProps) {
+  const colors = useAuthColors();
   return (
     <View style={styles.shareRow} accessibilityRole="listitem" accessibilityLabel={name}>
-      <Text style={styles.shareRowName}>
+      <Text style={[styles.shareRowName, { color: colors.text }]}>
         {name}
         {kind !== 'other' ? ` (${kind})` : ''}
       </Text>
@@ -926,7 +964,6 @@ function SearchResultRow({ name, kind, busy, onAdd }: SearchResultRowProps) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#ffffff',
   },
   center: {
     flex: 1,
@@ -937,7 +974,6 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 15,
-    color: '#555',
   },
   title: {
     fontSize: 26,
@@ -945,13 +981,11 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 15,
-    color: '#dc2626',
     textAlign: 'center',
   },
   retryButton: {
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#d1d5db',
     paddingHorizontal: 28,
     paddingVertical: 12,
   },
@@ -983,25 +1017,20 @@ const styles = StyleSheet.create({
     gap: 8,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
   smartLabel: {
     flexShrink: 1,
-    color: '#111827',
     fontWeight: '600',
     fontSize: 14,
   },
-  smartLabelDisabled: { color: '#64748b' },
   empty: {
     paddingVertical: 32,
     alignItems: 'center',
   },
   emptyText: {
     fontSize: 15,
-    color: '#6b7280',
     textAlign: 'center',
   },
   section: {
@@ -1010,7 +1039,6 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#6b7280',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
@@ -1019,7 +1047,6 @@ const styles = StyleSheet.create({
   },
   row: {
     borderWidth: 1,
-    borderColor: '#e5e7eb',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -1038,7 +1065,6 @@ const styles = StyleSheet.create({
   },
   rowSubtitle: {
     fontSize: 13,
-    color: '#6b7280',
   },
   rowActions: {
     flexDirection: 'row',
@@ -1054,20 +1080,12 @@ const styles = StyleSheet.create({
   rowButton: {
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#d1d5db',
     paddingHorizontal: 10,
     paddingVertical: 6,
-  },
-  rowButtonDestructive: {
-    borderColor: '#fca5a5',
   },
   rowButtonText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#374151',
-  },
-  rowButtonTextDestructive: {
-    color: '#dc2626',
   },
   pressed: {
     opacity: 0.7,
@@ -1079,7 +1097,6 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   dialog: {
-    backgroundColor: '#ffffff',
     borderRadius: 16,
     padding: 20,
     gap: 12,
@@ -1090,12 +1107,10 @@ const styles = StyleSheet.create({
   },
   dialogBody: {
     fontSize: 15,
-    color: '#374151',
     lineHeight: 21,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#d1d5db',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -1103,7 +1118,6 @@ const styles = StyleSheet.create({
   },
   mutationError: {
     fontSize: 14,
-    color: '#dc2626',
   },
   dialogActions: {
     flexDirection: 'row',
@@ -1115,36 +1129,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
   },
-  dialogButtonPrimary: {
-    backgroundColor: '#2563eb',
-  },
-  dialogButtonDestructive: {
-    backgroundColor: '#dc2626',
-  },
-  dialogButtonDisabled: {
-    opacity: 0.5,
-  },
   dialogButtonText: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#374151',
-  },
-  dialogButtonTextInverse: {
-    color: '#ffffff',
   },
   shareSection: {
     gap: 8,
   },
-  shareSectionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#6b7280',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
   shareEmpty: {
     fontSize: 14,
-    color: '#6b7280',
   },
   shareList: {
     gap: 8,
@@ -1175,7 +1168,6 @@ const styles = StyleSheet.create({
   shareSearchInput: {
     flex: 1,
     borderWidth: 1,
-    borderColor: '#d1d5db',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
