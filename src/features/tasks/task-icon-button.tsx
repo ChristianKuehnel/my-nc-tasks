@@ -21,15 +21,13 @@ export function TaskIconButton({
   label,
   onPress,
   disabled = false,
-  appearance,
 }: {
   icon: keyof typeof actionIcons | keyof typeof accentIcons;
   label: string;
   onPress: () => void;
   disabled?: boolean;
-  appearance?: 'light' | 'dark';
 }) {
-  const colors = useAuthColors(appearance);
+  const colors = useAuthColors();
   const isAccent = icon === 'back' || icon === 'confirm' || icon === 'add' || icon === 'refresh';
   const color = disabled ? colors.muted : isAccent ? colors.action : colors.text;
   return (

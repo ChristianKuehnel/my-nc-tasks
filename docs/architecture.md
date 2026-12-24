@@ -456,9 +456,10 @@ group. Task-list rows use the same outline icons as
 Nextcloud Tasks for rename, share, and move to Trash, and a broken-link
 icon for unsubscribe. The icons sit close together to give list names
 more room, without shrinking the 44-point touch targets or removing
-accessible labels. The list overview uses a light surface and the icons
-there use the light palette even when iOS is in Dark Mode. The task screen offers quick add, a
-metadata editor, simple recurrence controls, and completion, reopening,
+accessible labels. The list overview, its actions, loading and error states,
+and list dialogs use the shared palette and follow the system appearance.
+The task screen offers quick add, a metadata editor, simple recurrence
+controls, and completion, reopening,
 and confirmed deletion for non-recurring tasks. Each task has a compact
 row with a completion circle and a tappable title. Open tasks appear
 first; completed tasks sit below a separator with a count and are collapsed by default.

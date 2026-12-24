@@ -2,6 +2,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
 import { ListsScreen } from '@/features/lists/lists-screen';
+import { useAuthColors } from '@/features/auth/use-auth-colors';
 import { useAuth } from '@/features/auth/use-auth';
 import { useTaskNavigation } from '@/features/tasks/task-navigation';
 
@@ -12,14 +13,18 @@ import { useTaskNavigation } from '@/features/tasks/task-navigation';
  */
 export default function ListsRoute() {
   const auth = useAuth();
+  const colors = useAuthColors();
   const session = auth.session;
   const navigation = useTaskNavigation(session);
 
   if (auth.status !== 'authenticated' || session === null) {
     return (
-      <View style={styles.loading} accessibilityLiveRegion="polite">
-        <ActivityIndicator size="large" />
-        <Text style={styles.loadingText}>Loading…</Text>
+      <View
+        style={[styles.loading, { backgroundColor: colors.background }]}
+        accessibilityLiveRegion="polite"
+      >
+        <ActivityIndicator size="large" color={colors.action} />
+        <Text style={[styles.loadingText, { color: colors.muted }]}>Loading…</Text>
       </View>
     );
   }
@@ -50,6 +55,5 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 16,
-    color: '#555',
   },
 });
