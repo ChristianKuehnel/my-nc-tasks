@@ -652,7 +652,9 @@ information, task content, or logs. Review any details before posting them.
 | `internal`    | Standalone iPhone preview for registered devices                  | `distribution: internal`; the smoke workflow defaults to this profile              |
 | `production`  | TestFlight and App Store builds                                   | `distribution: store` (`submit.production` uploads the build to App Store Connect) |
 
-`appVersionSource: remote` lets EAS manage the iOS build number.
+Set the user-facing version in `app.json` and keep `package.json` in sync.
+The production iOS profile increments the remote EAS build number for
+each new build; it does not change the user-facing version.
 
 EAS Build is used to compile and sign the app. The installed app does not use
 Expo Update; deliver changes in a new TestFlight or App Store build. See the

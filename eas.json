@@ -12,7 +12,10 @@
       "distribution": "internal"
     },
     "production": {
-      "distribution": "store"
+      "distribution": "store",
+      "ios": {
+        "autoIncrement": "buildNumber"
+      }
     }
   },
   "submit": {
