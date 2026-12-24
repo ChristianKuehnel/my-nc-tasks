@@ -4,20 +4,22 @@
     "slug": "my-nc-tasks",
     "version": "0.1.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/branding/icon-light.png",
     "scheme": "mync-tasks",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": {
+        "light": "./assets/branding/icon-light.png",
+        "dark": "./assets/branding/icon-dark.png"
+      },
       "bundleIdentifier": "dev.mync.tasks"
     },
     "android": {
       "package": "dev.mync.tasks",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#0082C9",
+        "foregroundImage": "./assets/branding/mark-light.png",
+        "monochromeImage": "./assets/branding/mark-light.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -26,9 +28,13 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#0082C9",
+          "image": "./assets/branding/mark-light.png",
+          "imageWidth": 200,
+          "dark": {
+            "backgroundColor": "#101820",
+            "image": "./assets/branding/mark-dark.png"
+          }
         }
       ]
     ],

@@ -657,6 +657,14 @@ EAS Build is used to compile and sign the app. The installed app does not use
 Expo Update; deliver changes in a new TestFlight or App Store build. See the
 [Privacy Policy](../PRIVACY.md).
 
+The [app artwork](../assets/branding/) includes the original light and dark
+PNG and SVG icons from [#187](https://github.com/ChristianKuehnel/my-nc-tasks/issues/187).
+The transparent marks use the same SVG outlines without the background; the
+extra padding keeps the art inside the Android adaptive icon mask. `app.json`
+selects the iOS appearance variants, Android launcher artwork, and matching
+light and dark launch screens. Verify launcher and launch-screen appearance
+on a device with a new signed build.
+
 **Expo Go vs. dev client:** day-to-day development uses Expo Go (no
 build required, see above). The `development` profile needs
 `expo-dev-client`, which this project does not currently include. Use

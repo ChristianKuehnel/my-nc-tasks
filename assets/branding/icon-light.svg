@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>my-nc-tasks — App icon</title>
+  <rect width="1024" height="1024" fill="#0082C9"/>
+  <g fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-width="64" d="M314 438 C327 324 405 245 512 245 C619 245 697 324 710 438 C818 430 898 505 898 602 C898 699 820 775 718 775 H306 C204 775 126 699 126 602 C126 505 206 430 314 438 Z"/>
+    <path stroke-width="68" d="M377 593 L471 687 L650 508"/>
+  </g>
+</svg>
