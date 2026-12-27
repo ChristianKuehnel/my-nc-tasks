@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
+import { Group, GroupDivider, GroupRow, GroupSheet } from '@/components/grouped-controls';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import type { CalDAVCalendar } from '@/services/caldav';
 import type { PreparedTaskMove } from '@/services/caldav/tasks';
-import { TaskButton } from './task-controls';
 
 export function TaskMovePicker({
   busy,
   offline,
+  listName,
   load,
   prepareGroup,
   onMove,
 }: {
   busy: boolean;
   offline: boolean;
+  listName: string;
   load: () => Promise<CalDAVCalendar[]>;
   prepareGroup?: (destination: CalDAVCalendar) => Promise<PreparedTaskMove[] | null>;
   onMove: (destination: CalDAVCalendar, group: PreparedTaskMove[] | null) => void;
@@ -57,7 +59,13 @@ export function TaskMovePicker({
           : `Move this task to “${name}”?`;
       Alert.alert(group ? 'Move task group?' : 'Move task?', message, [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Move', onPress: () => onMove(destination, group) },
+        {
+          text: 'Move',
+          onPress: () => {
+            setChoices(null);
+            onMove(destination, group);
+          },
+        },
       ]);
     } catch (error) {
       if (active.current) {
@@ -69,38 +77,58 @@ export function TaskMovePicker({
   }
 
   return (
-    <View style={{ gap: 8 }}>
-      <TaskButton
-        label={choices ? 'Hide destination lists' : 'Move to another list'}
+    <View>
+      <GroupRow
+        label="List"
+        accessibilityLabel="Move to another list"
+        icon="list-outline"
+        value={listName}
+        disclosure
         disabled={busy || loading}
-        onPress={() => (choices ? setChoices(null) : void open())}
+        onPress={() => {
+          setMoveError(null);
+          void open();
+        }}
       />
-      {loading && (
-        <Text style={{ color: colors.muted }}>
-          {choices ? 'Checking the task group…' : 'Loading destination lists…'}
-        </Text>
+      {loading && !choices && (
+        <Text style={{ color: colors.muted, padding: 14 }}>Loading destination lists…</Text>
       )}
       {failed && (
-        <Text accessibilityRole="alert" style={{ color: colors.error }}>
+        <Text accessibilityRole="alert" style={{ color: colors.error, padding: 14 }}>
           Could not load destination lists. Try again when connected.
         </Text>
       )}
-      {choices?.length === 0 && (
-        <Text style={{ color: colors.muted }}>There are no other writable task lists.</Text>
+      {choices && (
+        <GroupSheet
+          title="Move to another list"
+          closeDisabled={loading}
+          onClose={() => setChoices(null)}
+        >
+          {loading && <Text style={{ color: colors.muted }}>Checking the task group…</Text>}
+          {choices.length === 0 && (
+            <Text style={{ color: colors.muted }}>There are no other writable task lists.</Text>
+          )}
+          {moveError && (
+            <Text accessibilityRole="alert" style={{ color: colors.error }}>
+              {moveError}
+            </Text>
+          )}
+          {!!choices.length && (
+            <Group>
+              {choices.map((destination, index) => (
+                <View key={destination.url}>
+                  {index > 0 && <GroupDivider />}
+                  <GroupRow
+                    label={destination.displayName}
+                    disabled={busy || loading}
+                    onPress={() => void confirmMove(destination)}
+                  />
+                </View>
+              ))}
+            </Group>
+          )}
+        </GroupSheet>
       )}
-      {moveError && (
-        <Text accessibilityRole="alert" style={{ color: colors.error }}>
-          {moveError}
-        </Text>
-      )}
-      {choices?.map((destination) => (
-        <TaskButton
-          key={destination.url}
-          label={destination.displayName}
-          disabled={busy || loading}
-          onPress={() => void confirmMove(destination)}
-        />
-      ))}
     </View>
   );
 }

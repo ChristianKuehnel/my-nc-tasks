@@ -12,6 +12,10 @@ const light = {
   actionText: '#ffffff',
   disabledAction: '#e2e8f0',
   disabledActionText: '#475569',
+  groupBackground: '#f2f2f7',
+  groupSurface: '#ffffff',
+  separator: '#d1d1d6',
+  tint: '#005ac4',
 };
 
 const dark: typeof light = {
@@ -26,6 +30,10 @@ const dark: typeof light = {
   actionText: '#0f172a',
   disabledAction: '#334155',
   disabledActionText: '#cbd5e1',
+  groupBackground: '#000000',
+  groupSurface: '#1c1c1e',
+  separator: '#38383a',
+  tint: '#64aaff',
 };
 
 export function useAuthColors() {

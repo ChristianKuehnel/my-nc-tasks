@@ -15,26 +15,40 @@ interface TaskNavigation {
 
 const Context = createContext<(TaskNavigation & { account: Account | null }) | null>(null);
 
+const emptySelection = { calendar: null, account: null, task: null, revision: 0 };
+
 /** Keep DAV data out of route params and deep links. */
-export function TaskNavigationProvider({ children }: { children: ReactNode }) {
-  const [calendar, setCalendar] = useState<CalDAVCalendar | null>(null);
-  const [account, setAccount] = useState<Account | null>(null);
-  const [task, setTask] = useState<DavTask | null>(null);
-  const [revision, setRevision] = useState(0);
+export function TaskNavigationProvider({
+  children,
+  signedIn = true,
+}: {
+  children: ReactNode;
+  signedIn?: boolean;
+}) {
+  const [selection, setSelection] = useState<
+    Pick<TaskNavigation, 'calendar' | 'task' | 'revision'> & {
+      account: Account | null;
+      signedIn: boolean;
+    }
+  >({ ...emptySelection, signedIn });
+  if (selection.signedIn !== signedIn) {
+    setSelection({ ...emptySelection, signedIn });
+  }
   return (
     <Context.Provider
       value={{
-        calendar,
-        account,
-        task,
-        revision,
+        ...selection,
         selectCalendar: (value, { serverUrl, loginName }) => {
-          setAccount({ serverUrl, loginName });
-          setTask(null);
-          setCalendar(value);
+          setSelection((previous) => ({
+            ...previous,
+            account: { serverUrl, loginName },
+            task: null,
+            calendar: value,
+          }));
         },
-        selectTask: setTask,
-        invalidateTasks: () => setRevision((value) => value + 1),
+        selectTask: (task) => setSelection((previous) => ({ ...previous, task })),
+        invalidateTasks: () =>
+          setSelection((previous) => ({ ...previous, revision: previous.revision + 1 })),
       }}
     >
       {children}

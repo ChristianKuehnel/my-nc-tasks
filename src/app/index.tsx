@@ -1,31 +1,25 @@
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-
-import { AuthenticatedScreen } from '@/features/auth/authenticated-screen';
-import { LoginScreen } from '@/features/auth/login-screen';
+import { router } from 'expo-router';
+import { SettingsScreen } from '@/features/auth/settings-screen';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
-import { useAuth } from '@/features/auth/use-auth';
+import { useSession } from '@/features/auth/auth-provider';
+import { ListsScreen } from '@/features/lists/lists-screen';
+import { useTaskNavigation } from '@/features/tasks/task-navigation';
 import { useStartupTaskRefresh } from '@/features/tasks/use-startup-task-refresh';
 import { useAutomaticTaskSync } from '@/features/tasks/use-automatic-task-sync';
 
-/**
- * App root (Phase 1.1): an auth gate.
- *
- * - `restoring`            -> brief loading state (SecureStore read)
- * - `unauthenticated`      -> login screen (server URL entry)
- * - `authenticating`       -> login screen in waiting state (browser login + polling)
- * - `authenticated`        -> connected view (server/user, logout)
- */
 export default function RootScreen() {
-  const auth = useAuth();
+  const auth = useSession();
   const colors = useAuthColors();
   const session = auth.status === 'authenticated' ? auth.session : null;
+  const navigation = useTaskNavigation(session);
   useStartupTaskRefresh(session);
   useAutomaticTaskSync(session);
 
   if (auth.status === 'restoring' || auth.status === 'signing-out') {
     return (
       <View
-        style={[styles.loading, { backgroundColor: colors.background }]}
+        style={[styles.loading, { backgroundColor: colors.groupBackground }]}
         accessibilityLiveRegion="polite"
       >
         <ActivityIndicator size="large" color={colors.action} />
@@ -36,24 +30,25 @@ export default function RootScreen() {
     );
   }
 
-  if (auth.status === 'authenticated' && auth.session) {
+  if (session) {
     return (
-      <AuthenticatedScreen
-        session={auth.session}
-        error={auth.error}
-        onLogout={() => void auth.logout()}
+      <ListsScreen
+        session={session}
+        onOpenSettings={() => router.push('./settings')}
+        onOpenSmartView={(view) => router.push({ pathname: '/smart-tasks', params: { view } })}
+        onOpenList={
+          navigation
+            ? (calendar) => {
+                navigation.selectCalendar(calendar, session);
+                router.push('/tasks');
+              }
+            : undefined
+        }
       />
     );
   }
 
-  return (
-    <LoginScreen
-      status={auth.status === 'authenticating' ? 'authenticating' : 'unauthenticated'}
-      error={auth.error}
-      onLogin={(serverUrlInput) => void auth.login(serverUrlInput)}
-      onCancel={auth.cancel}
-    />
-  );
+  return <SettingsScreen auth={auth} />;
 }
 
 const styles = StyleSheet.create({

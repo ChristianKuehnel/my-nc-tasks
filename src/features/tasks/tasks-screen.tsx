@@ -13,6 +13,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppIcon } from '@/components/app-icon';
+import { Group, GroupRow } from '@/components/grouped-controls';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import { assertSingleTask } from '@/services/caldav/vtodo';
 import {
@@ -56,6 +58,7 @@ import { rowHierarchyActions, supportsParentLink, taskHierarchy } from './task-h
 import { taskEntry } from './smart-views';
 import { TaskParentPicker } from './task-parent-picker';
 import { TaskMovePicker } from './task-move-picker';
+import { taskDateLabel } from './task-date-label';
 
 function TaskRow({
   name,
@@ -97,7 +100,10 @@ function TaskRow({
     },
   });
   return (
-    <View {...swipe.panHandlers} style={[rowStyles.container, { borderTopColor: colors.border }]}>
+    <View
+      {...swipe.panHandlers}
+      style={[rowStyles.container, { borderTopColor: colors.separator }]}
+    >
       <View style={rowStyles.row}>
         <Pressable
           accessibilityRole="checkbox"
@@ -117,7 +123,7 @@ function TaskRow({
               },
             ]}
           >
-            {completed && <Text style={{ color: colors.actionText, fontWeight: '700' }}>✓</Text>}
+            {completed && <AppIcon name="checkmark" size={13} color={colors.actionText} />}
           </View>
         </Pressable>
         <Pressable
@@ -161,7 +167,7 @@ function TaskRow({
             onPress={() => setMenu(expanded ? null : 'all')}
             style={rowStyles.iconTarget}
           >
-            <Text style={{ color: colors.text, fontSize: 22 }}>⋯</Text>
+            <AppIcon name="ellipsis-horizontal" size={19} color={colors.tint} />
           </Pressable>
         )}
       </View>
@@ -169,15 +175,23 @@ function TaskRow({
         <View style={rowStyles.actions}>
           {menu !== 'delete' &&
             hierarchyActions.map((action) => (
-              <TaskButton
+              <GroupRow
                 key={action.label}
-                label={`${action.label} ${name}`}
+                label={action.label}
+                accessibilityLabel={`${action.label} ${name}`}
+                tone="action"
                 disabled={busy}
                 onPress={action.onPress}
               />
             ))}
           {onDelete && menu !== 'hierarchy' && (
-            <TaskButton label={`Delete ${name}`} disabled={busy} onPress={onDelete} />
+            <GroupRow
+              label="Delete"
+              accessibilityLabel={`Delete ${name}`}
+              tone="destructive"
+              disabled={busy}
+              onPress={onDelete}
+            />
           )}
         </View>
       )}
@@ -198,7 +212,7 @@ const rowStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   titleTarget: { flex: 1, minHeight: 44, justifyContent: 'center', paddingVertical: 6 },
-  actions: { alignItems: 'flex-end', paddingBottom: 8 },
+  actions: { paddingStart: 30, paddingBottom: 4 },
 });
 
 const headerStyles = StyleSheet.create({
@@ -929,7 +943,7 @@ export function TasksScreen({
             };
             onOpenTask?.(stale || calendar.cachedCanWrite ? saved : item);
           }}
-          due={entry.due?.value}
+          due={entry.due ? taskDateLabel(entry.due) : undefined}
           onToggle={
             (basic || offlineWrite) && revision !== null
               ? () => toggleCompletion(item, revision, !entry.completed, basic)
@@ -960,7 +974,7 @@ export function TasksScreen({
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.groupBackground }}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -968,6 +982,7 @@ export function TasksScreen({
         <ScrollView
           contentContainerStyle={{ padding: 20, gap: 12 }}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
         >
           {!selected && (
             <View style={headerStyles.row}>
@@ -1025,17 +1040,6 @@ export function TasksScreen({
               onResolve={resolveEdit}
             />
           )}
-          {!selected &&
-            edits?.some(
-              (edit) =>
-                edit.kind === 'task-group-move' &&
-                !edit.conflicted &&
-                (edit.listUrl === calendar.url || edit.destinationListUrl === calendar.url),
-            ) && (
-              <Text style={{ color: colors.muted }}>
-                Moving a task group. The move continues when Nextcloud is reachable.
-              </Text>
-            )}
           {!selected && syncFailed && !!edits?.length && !edits[0].conflicted && (
             <View style={{ gap: 8 }}>
               {!queueNotice && (
@@ -1054,6 +1058,7 @@ export function TasksScreen({
             <TaskEditor
               key={selected.url}
               task={displayedTask(selected)}
+              listName={calendar.displayName}
               localPreview={previews.has(selected.url)}
               writable={eligible}
               offline={!onlineEdit}
@@ -1110,6 +1115,7 @@ export function TasksScreen({
                   <TaskMovePicker
                     busy={busy}
                     offline={!onlineEdit}
+                    listName={calendar.displayName}
                     load={loadMoveDestinations}
                     prepareGroup={(destination) => loadGroupMove(selected, destination)}
                     onMove={(destination, group) => moveSelectedTask(selected, destination, group)}
@@ -1129,7 +1135,7 @@ export function TasksScreen({
                 <View
                   style={[
                     quickAddStyles.row,
-                    { backgroundColor: colors.surface, borderColor: colors.border },
+                    { backgroundColor: colors.groupSurface, borderColor: colors.separator },
                   ]}
                 >
                   <TextInput
@@ -1153,13 +1159,13 @@ export function TasksScreen({
               {tasks !== null && visibleTasks.length === 0 && (
                 <Text style={{ color: colors.muted }}>No tasks yet.</Text>
               )}
-              <View>{openRows}</View>
+              {!!openRows.length && <Group>{openRows}</Group>}
               {completedCount > 0 && (
                 <>
                   {openRows.length === 0 && (
                     <Text style={{ color: colors.muted }}>No open tasks.</Text>
                   )}
-                  <View>
+                  <Group>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Completed tasks (${completedCount})`}
@@ -1167,7 +1173,7 @@ export function TasksScreen({
                       onPress={() => setCompletedExpanded((expanded) => !expanded)}
                       style={[
                         sectionStyles.separator,
-                        { backgroundColor: colors.surface, borderTopColor: colors.border },
+                        { backgroundColor: colors.groupSurface, borderTopColor: colors.separator },
                       ]}
                     >
                       <Text style={{ color: colors.text, fontWeight: '600' }}>
@@ -1176,7 +1182,7 @@ export function TasksScreen({
                       <Text style={{ color: colors.muted }}>{completedExpanded ? '⌃' : '⌄'}</Text>
                     </Pressable>
                     {completedExpanded && completedRows}
-                  </View>
+                  </Group>
                 </>
               )}
             </>

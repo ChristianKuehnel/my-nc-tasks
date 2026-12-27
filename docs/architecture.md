@@ -111,6 +111,11 @@ Implementation notes:
   injectable `fetch`/clock/delay — deterministic unit tests, no timers).
 - The state machine lives in `src/features/auth/use-auth.ts`:
   `restoring → unauthenticated → authenticating → authenticated`.
+- The root layout owns one auth state for the navigation stack. On launch,
+  the root shows Settings for Nextcloud setup or Task lists when a session
+  already exists. The Settings gear opens the same account and support
+  interface. On sign-out the stack removes authenticated screens and clears
+  selected task/list state.
 - Polling runs with a 2 s interval, a 15 s per-request timeout, and a 5 min
   overall deadline; explicit cancellation aborts the loop without reporting
   an error. Dismissing the browser early does not cancel the flow — the poll
@@ -223,11 +228,12 @@ owner’s data is never touched from this screen.
   matches the server. A stale guard prevents an in-flight load from
   clobbering a newer one; a single-flight guard prevents concurrent
   mutations.
-- `src/features/lists/lists-screen.tsx` — presentational screen: owned /
-  shared sections, empty / loading / error states, a create dialog, and
-  per-row action buttons (rename / delete for owned lists, unsubscribe
-  for shared lists) with confirmation dialogs.
-- `src/app/lists.tsx` — the Expo Router route, auth-gated.
+- `src/features/lists/lists-screen.tsx` — presentational screen: grouped
+  owned/shared sections, empty/loading/error states, pull-to-refresh, and
+  a create dialog. The ellipsis opens actions for that row; a left swipe
+  reveals its removal action. Removal still requires confirmation.
+- `src/app/index.tsx` — the Task lists overview for signed-in accounts.
+  The old `/lists` route redirects to it.
 - `src/services/caldav/collections.ts` — `createCalendar` issues an
   RFC 4791 `MKCALENDAR`. Per the RFC the request targets the URL of the
   calendar to be created (`{homeSet}{slug}/`), derived from a
@@ -435,7 +441,7 @@ notification while its own task moves.
 With a valid `DTSTART`, one VTODO can add, replace, or remove a simple
 daily, weekly, monthly, or yearly `RRULE` with interval 1–999. Recurrence
 changes use the task's captured strong ETag. If an otherwise eligible task
-has no start, **Repeat options** prefills an editable start with today on
+has no start, **Repeat** prefills an editable start with today on
 the device and sends the new `DTSTART` and rule in the same conditional
 write. With an existing start, only the rule changes.
 Rules with extra fields (including `COUNT`, `UNTIL`, and `BYDAY`),
@@ -449,22 +455,23 @@ Opening a readable active list uses the discovered collection and the
 authenticated session in memory. The list overview, tasks, and task
 editor have separate native stack entries so iOS back gestures reveal
 the correct previous screen. Task screens and the Trash view use an
-iOS-style back chevron. The overview header uses a plus to create a list;
+iOS-style back chevron. The overview toolbar has a gear for Settings and a plus to create a list;
 the Deleted lists header groups its back chevron with its title. Today,
-Scheduled, All and Important are labeled icon tiles in a two-column
-group. Task-list rows use the same outline icons as
-Nextcloud Tasks for rename, share, and move to Trash, and a broken-link
-icon for unsubscribe. The icons sit close together to give list names
-more room, without shrinking the 44-point touch targets or removing
-accessible labels. The list overview, its actions, loading and error states,
-and list dialogs use the shared palette and follow the system appearance.
-The task screen offers quick add, a metadata editor, simple recurrence
-controls, and completion, reopening,
-and confirmed deletion for non-recurring tasks. Each task has a compact
-row with a completion circle and a tappable title. Open tasks appear
-first; completed tasks sit below a separator with a count and are collapsed by default.
-Completed titles are
-struck through. A swipe or the row's menu reveals Delete. Writes reload server state.
+Scheduled, All and Important have distinct labeled tiles that switch to
+one column at larger text sizes. Task lists, smart views, the editor, and
+Settings use grouped light/dark surfaces, accessible 44-point toolbar
+targets, and SF Symbols via the Expo SDK's `expo-symbols` module on iOS
+(Ionicons on other platforms).
+
+The task screen offers quick add, completion, reopening, and confirmed
+deletion for supported tasks. Each task has a completion circle and a
+tappable title. Completed tasks are collapsed below a count; their titles
+are struck through in regular lists. A swipe or the row's menu reveals
+Delete. The editor groups title and notes, scheduling, and organization.
+It uses iOS date toggles and native pickers, a priority selector covering
+all iCalendar levels, and sheets for repeat, parent, and list choices.
+The existing permission and offline eligibility checks still govern edits.
+Writes reload server state.
 An error blocks further mutations until refresh, avoiding retries with
 an old ETag.
 
@@ -479,6 +486,9 @@ and failures from one list are reported without hiding other lists' results.
 - **Scheduled:** open tasks with a start or due date, including overdue tasks.
 - **Important:** open tasks with priorities 1–4 (0 means no priority).
 - **All:** open tasks first, followed by completed tasks.
+
+The toolbar offers Date, Title, and Priority sorting in a sheet. Rows show
+their source list and available dates.
 
 Date sort uses the due day, falling back to the start day, with undated
 items last. UTC timestamps use the device's local day; all-day, floating

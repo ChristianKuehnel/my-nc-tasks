@@ -6,6 +6,8 @@ import * as service from '@/services/caldav';
 import { editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
 import {
   moveTaskWithReminder,
+  getTaskReminderDelivery,
+  readTaskReminder,
   reconcileTaskReminders,
   removeTaskReminder,
   saveTaskReminder,
@@ -29,6 +31,17 @@ jest.mock('@/services/storage/task-edit-queue', () => ({
   },
 }));
 jest.mock('@/services/sync/replay-task-edits', () => ({ replayTaskEdits: jest.fn() }));
+// These integration tests reset Jest's native module mocks between cases.
+// The native switch behavior is covered separately in task-time-field.test.tsx.
+jest.mock('react-native/Libraries/Components/Switch/Switch', () => {
+  const { View } = jest.requireActual('react-native') as typeof import('react-native');
+  return {
+    __esModule: true,
+    default: function MockSwitch(props: import('react-native').SwitchProps) {
+      return <View {...props} />;
+    },
+  };
+});
 jest.mock('@/features/tasks/use-automatic-task-sync', () => ({
   subscribeAutomaticTaskSync: jest.fn(),
 }));
@@ -92,6 +105,8 @@ const reminderKey = {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.mocked(readTaskReminder).mockResolvedValue(null);
+  jest.mocked(getTaskReminderDelivery).mockResolvedValue(null);
   jest.mocked(readCache.readTasks).mockResolvedValue(null);
   jest.mocked(readCache.readTaskSnapshot).mockImplementation(async (account, listUrl) => {
     const tasks = await readCache.readTasks(account, listUrl);
@@ -577,7 +592,8 @@ it('excludes descendants from parent choices and can detach an existing subtask'
   expect(screen.queryByRole('button', { name: 'Buy oat milk' })).toBeNull();
   await view.rerender(<TasksScreen {...props} task={child} key="child" />);
   await fireEvent.press(await screen.findByRole('button', { name: 'Parent task' }));
-  expect(await screen.findByRole('button', { name: 'Buy milk · current parent' })).toBeDisabled();
+  const parent = await screen.findByRole('button', { name: 'Buy milk', selected: true });
+  expect(parent).toBeDisabled();
   await fireEvent.press(screen.getByRole('button', { name: 'No parent' }));
   expect(service.setTaskParent).toHaveBeenCalledWith(session, calendar, child, null, undefined);
   expect(onBack).toHaveBeenCalled();
@@ -821,10 +837,10 @@ it('offers a repeat rule for an undated task and saves it together with today’
     <TasksScreen session={session} calendar={calendar} task={item} onBack={jest.fn()} />,
   );
   await fireEvent.press(await screen.findByRole('button', { name: 'Repeat options' }));
-  expect(screen.getByLabelText('Repeat start')).toHaveProp('value', localDate);
   expect(screen.getByRole('button', { name: 'Save repeat rule' })).toBeDisabled();
   expect(service.updateTaskRecurrence).not.toHaveBeenCalled();
-  await fireEvent.press(screen.getByRole('button', { name: 'weekly' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Weekly' }));
+  expect(screen.getByLabelText('Repeat start')).toHaveProp('value', localDate);
   await fireEvent.press(screen.getByRole('button', { name: 'Save repeat rule' }));
   expect(service.updateTaskRecurrence).toHaveBeenCalledWith(
     session,
@@ -861,6 +877,40 @@ it('adds a task from the keyboard, ignores blank submissions, and reloads the li
   );
   expect(service.listTasks).toHaveBeenCalledTimes(2);
   expect(input).toHaveProp('value', '');
+});
+
+it('saves the chosen priority and catches invalid date order before sending an edit', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  await render(
+    <TasksScreen session={session} calendar={calendar} task={item} onBack={jest.fn()} />,
+  );
+  await fireEvent.press(await screen.findByRole('button', { name: 'Priority' }));
+  expect(screen.getByRole('button', { name: 'None', selected: true })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: '1 · Highest' }));
+  expect(screen.getByRole('button', { name: 'Priority' })).toHaveProp('accessibilityValue', {
+    text: '1 · Highest',
+  });
+  await fireEvent.changeText(screen.getByLabelText('Start'), '2027-03-27');
+  await fireEvent.changeText(screen.getByLabelText('Due'), '2027-03-26');
+  const save = screen.getByRole('button', { name: 'Save task' });
+  await fireEvent.press(save);
+  expect(screen.getByRole('alert')).toHaveTextContent('Due must be after start');
+  expect(service.updateTask).not.toHaveBeenCalled();
+
+  await fireEvent.changeText(screen.getByLabelText('Due'), '2027-03-28');
+  expect(screen.queryByRole('alert')).toBeNull();
+  await fireEvent.press(save);
+  expect(service.updateTask).toHaveBeenCalledWith(
+    session,
+    calendar,
+    item,
+    {
+      priority: 1,
+      start: { kind: 'date', value: '2027-03-27' },
+      due: { kind: 'date', value: '2027-03-28' },
+    },
+    undefined,
+  );
 });
 
 it('edits changed fields only and requires a refresh after a conflict', async () => {

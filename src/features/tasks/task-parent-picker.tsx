@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
+import { Group, GroupDivider, GroupRow, GroupSheet } from '@/components/grouped-controls';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import type { DavTask } from '@/services/caldav';
 import { taskEntry } from './smart-views';
-import { TaskButton } from './task-controls';
 import { supportsParentLink, taskHierarchy } from './task-hierarchy';
 
 export function TaskParentPicker({
@@ -58,38 +58,53 @@ export function TaskParentPicker({
   }
 
   return (
-    <View style={{ gap: 8 }}>
-      <TaskButton
-        label={choices ? 'Hide parent choices' : 'Parent task'}
+    <View>
+      <GroupRow
+        label="Parent task"
+        icon="git-branch-outline"
+        value={links.length ? 'Set' : 'None'}
+        disclosure
         disabled={busy || loading}
-        onPress={() => (choices ? setChoices(null) : void open())}
+        onPress={() => void open()}
       />
-      {loading && <Text style={{ color: colors.muted }}>Loading parent choices…</Text>}
+      {loading && <Text style={{ color: colors.muted, padding: 14 }}>Loading parent choices…</Text>}
       {failed && (
-        <Text accessibilityRole="alert" style={{ color: colors.error }}>
+        <Text accessibilityRole="alert" style={{ color: colors.error, padding: 14 }}>
           Could not load parent choices. Try again when connected.
         </Text>
       )}
       {choices && (
-        <>
-          <TaskButton
-            label="No parent"
-            disabled={busy || links.length === 0}
-            onPress={() => onSelect(null)}
-          />
-          {choices.map((candidate) => {
-            const { uid, summary } = taskEntry(candidate);
-            const isParent = links.length === 1 && links[0].uid === uid;
-            return (
-              <TaskButton
-                key={candidate.url}
-                label={`${summary || 'Untitled task'}${isParent ? ' · current parent' : ''}`}
-                disabled={busy || isParent}
-                onPress={() => onSelect(uid)}
-              />
-            );
-          })}
-        </>
+        <GroupSheet title="Parent task" onClose={() => setChoices(null)}>
+          <Group>
+            <GroupRow
+              label="No parent"
+              selected={links.length === 0}
+              disabled={busy || links.length === 0}
+              onPress={() => {
+                setChoices(null);
+                onSelect(null);
+              }}
+            />
+            {choices.map((candidate) => {
+              const { uid, summary } = taskEntry(candidate);
+              const isParent = links.length === 1 && links[0].uid === uid;
+              return (
+                <View key={candidate.url}>
+                  <GroupDivider />
+                  <GroupRow
+                    label={summary || 'Untitled task'}
+                    selected={isParent}
+                    disabled={busy || isParent}
+                    onPress={() => {
+                      setChoices(null);
+                      onSelect(uid);
+                    }}
+                  />
+                </View>
+              );
+            })}
+          </Group>
+        </GroupSheet>
       )}
     </View>
   );

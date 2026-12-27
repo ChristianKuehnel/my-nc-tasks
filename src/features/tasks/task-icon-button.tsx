@@ -1,19 +1,15 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
-import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Pressable, StyleSheet } from 'react-native';
+import { AppIcon } from '@/components/app-icon';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 
-const actionIcons = {
-  rename: 'pencil-outline',
-  share: 'share-variant-outline',
-  trash: 'trash-can-outline',
-  unsubscribe: 'link-off',
-} as const;
-const accentIcons = {
+const icons = {
   back: 'chevron-back',
   confirm: 'checkmark',
   add: 'add',
   refresh: 'refresh',
+  settings: 'settings-outline',
+  more: 'ellipsis-horizontal',
+  sort: 'swap-vertical',
 } as const;
 
 export function TaskIconButton({
@@ -22,14 +18,13 @@ export function TaskIconButton({
   onPress,
   disabled = false,
 }: {
-  icon: keyof typeof actionIcons | keyof typeof accentIcons;
+  icon: keyof typeof icons;
   label: string;
   onPress: () => void;
   disabled?: boolean;
 }) {
   const colors = useAuthColors();
-  const isAccent = icon === 'back' || icon === 'confirm' || icon === 'add' || icon === 'refresh';
-  const color = disabled ? colors.muted : isAccent ? colors.action : colors.text;
+  const color = disabled ? colors.muted : colors.tint;
   return (
     <Pressable
       accessibilityRole="button"
@@ -39,16 +34,7 @@ export function TaskIconButton({
       onPress={onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
-      {isAccent ? (
-        <Ionicons name={accentIcons[icon]} size={26} color={color} accessible={false} />
-      ) : (
-        <MaterialCommunityIcons
-          name={actionIcons[icon]}
-          size={22}
-          color={color}
-          accessible={false}
-        />
-      )}
+      <AppIcon name={icons[icon]} size={icon === 'add' ? 24 : 21} color={color} />
     </Pressable>
   );
 }
