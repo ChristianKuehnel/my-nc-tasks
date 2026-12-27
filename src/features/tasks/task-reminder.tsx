@@ -1,6 +1,7 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useEffect, useState } from 'react';
 import { AppState, Linking, Text, View } from 'react-native';
+import { GroupRow } from '@/components/grouped-controls';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import {
   getTaskReminderDelivery,
@@ -9,7 +10,6 @@ import {
   saveTaskReminder,
   type TaskReminderDelivery,
 } from '@/services/notifications/task-reminders';
-import { TaskButton } from './task-controls';
 
 const MINUTE = 60_000;
 const deliveryMessages: Record<TaskReminderDelivery, string> = {
@@ -50,6 +50,19 @@ export function TaskReminder({
   const key = { serverUrl, loginName, taskUrl };
 
   useEffect(() => {
+    if (open || working) return;
+    let active = true;
+    void readTaskReminder({ serverUrl, loginName, taskUrl })
+      .then((current) => {
+        if (active) setScheduled(current);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [open, working, serverUrl, loginName, taskUrl]);
+
+  useEffect(() => {
     if (!open) return;
     let active = true;
     async function refreshDelivery() {
@@ -80,9 +93,18 @@ export function TaskReminder({
   }
 
   return (
-    <View style={{ gap: 8 }}>
-      <TaskButton
-        label={open ? 'Hide reminder' : completed ? 'Manage reminder' : 'Remind me'}
+    <View>
+      <GroupRow
+        label="Reminder"
+        accessibilityLabel={completed ? 'Manage reminder' : 'Remind me'}
+        icon="notifications-outline"
+        value={
+          scheduled
+            ? scheduled.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+            : 'None'
+        }
+        disclosure
+        expanded={open}
         disabled={busy || working}
         onPress={() =>
           open
@@ -103,7 +125,7 @@ export function TaskReminder({
         }
       />
       {open && selection && (
-        <>
+        <View style={{ gap: 8, paddingHorizontal: 14, paddingBottom: 8 }}>
           <Text style={{ color: colors.muted }}>
             {scheduled ? `Scheduled: ${scheduled.toLocaleString()}. ` : ''}
             This iPhone only.
@@ -114,8 +136,9 @@ export function TaskReminder({
               <Text accessibilityLiveRegion="polite" style={{ color: colors.warning }}>
                 {deliveryMessages[delivery]}
               </Text>
-              <TaskButton
+              <GroupRow
                 label="Open iPhone Settings"
+                tone="action"
                 disabled={busy || working}
                 onPress={() => void run(() => Linking.openSettings())}
               />
@@ -132,8 +155,9 @@ export function TaskReminder({
                 disabled={busy || working}
                 onValueChange={(_, time) => setSelection({ ...selection, time })}
               />
-              <TaskButton
+              <GroupRow
                 label="Save reminder"
+                tone="action"
                 disabled={busy || working}
                 onPress={() =>
                   void run(async () => {
@@ -146,8 +170,9 @@ export function TaskReminder({
             </>
           )}
           {scheduled && (
-            <TaskButton
+            <GroupRow
               label="Remove reminder"
+              tone="destructive"
               disabled={busy || working}
               onPress={() =>
                 void run(async () => {
@@ -157,10 +182,10 @@ export function TaskReminder({
               }
             />
           )}
-        </>
+        </View>
       )}
       {error && (
-        <Text accessibilityRole="alert" style={{ color: colors.error }}>
+        <Text accessibilityRole="alert" style={{ color: colors.error, padding: 14 }}>
           {error}
         </Text>
       )}

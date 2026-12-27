@@ -1,17 +1,21 @@
-import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  PanResponder,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppIcon, type AppIconName } from '@/components/app-icon';
+import { Group, GroupDivider, GroupRow, GroupSheet } from '@/components/grouped-controls';
 
 import type { CreateCalendarDeps } from '@/services/caldav/collections';
 import type { CalendarShare, SharePrincipal } from '@/services/caldav/sharing';
@@ -23,11 +27,17 @@ import { TaskIconButton } from '@/features/tasks/task-icon-button';
 import { useLists, type UseListsResult } from './use-lists';
 
 const smartViewIcons = {
-  Today: 'calendar-today',
-  Scheduled: 'calendar-clock',
-  All: 'format-list-bulleted',
+  Today: 'calendar-clear-outline',
+  Scheduled: 'time-outline',
+  All: 'list-outline',
   Important: 'flag-outline',
-} as const satisfies Record<SmartView, ComponentProps<typeof MaterialCommunityIcons>['name']>;
+} as const satisfies Record<SmartView, AppIconName>;
+const smartViewColors: Record<SmartView, string> = {
+  Today: '#0064d2',
+  Scheduled: '#c52736',
+  All: '#535963',
+  Important: '#a45200',
+};
 
 interface ListsScreenProps {
   session: AuthSession;
@@ -35,6 +45,7 @@ interface ListsScreenProps {
   options?: CreateCalendarDeps;
   onOpenList?: (calendar: CalDAVCalendar) => void;
   onOpenSmartView?: (view: SmartView) => void;
+  onOpenSettings?: () => void;
 }
 
 /** Which dialog is open (at most one at a time), or `null`. */
@@ -75,15 +86,22 @@ function shareSubtitle(shares: CalendarShare[]): string | null {
  * servers, or explicitly deleted where Trash is unavailable. Shared lists
  * can only be unsubscribed, without changing the owner's data.
  */
-export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: ListsScreenProps) {
+export function ListsScreen({
+  session,
+  options,
+  onOpenList,
+  onOpenSmartView,
+  onOpenSettings,
+}: ListsScreenProps) {
   const colors = useAuthColors();
+  const { fontScale } = useWindowDimensions();
   const lists = useLists(toCredentials(session), options);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [showTrash, setShowTrash] = useState(false);
   const [draftName, setDraftName] = useState('');
 
   const busy = lists.isCreating || lists.isMutating;
-  const screenStyle = [styles.container, { backgroundColor: colors.background }];
+  const screenStyle = [styles.container, { backgroundColor: colors.groupBackground }];
   const mutedText = { color: colors.muted };
   const inputStyle = [styles.input, { color: colors.text, borderColor: colors.border }];
   const closeDialog = () => {
@@ -103,51 +121,65 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
     setDialog({ kind: 'share', calendar });
   };
 
-  if (lists.status === 'loading') {
+  if (lists.status !== 'ready') {
     return (
       <SafeAreaView style={screenStyle}>
-        <View style={styles.center} accessibilityLiveRegion="polite">
-          <ActivityIndicator size="large" color={colors.action} />
-          <Text style={[styles.loadingText, mutedText]}>Loading your task lists…</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (lists.status === 'error') {
-    return (
-      <SafeAreaView style={screenStyle}>
-        <View style={styles.center}>
+        <View style={styles.scrollContent}>
+          <View style={styles.toolbar}>
+            {onOpenSettings && (
+              <TaskIconButton icon="settings" label="Settings" onPress={onOpenSettings} />
+            )}
+          </View>
           <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">
             Task lists
           </Text>
-          <Text style={[styles.errorText, { color: colors.error }]}>
-            {lists.error ?? 'Could not load your task lists.'}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Retry loading task lists"
-            style={({ pressed }) => [
-              styles.retryButton,
-              { borderColor: colors.border },
-              pressed && styles.pressed,
-            ]}
-            onPress={lists.refresh}
-          >
-            <Text style={[styles.retryText, { color: colors.text }]}>Retry</Text>
-          </Pressable>
+        </View>
+        <View style={styles.center} accessibilityLiveRegion="polite">
+          {lists.status === 'loading' ? (
+            <>
+              <ActivityIndicator size="large" color={colors.tint} />
+              <Text style={[styles.loadingText, mutedText]}>Loading your task lists…</Text>
+            </>
+          ) : (
+            <>
+              <Text style={[styles.errorText, { color: colors.error }]}>
+                {lists.error ?? 'Could not load your task lists.'}
+              </Text>
+              <Group>
+                <GroupRow
+                  label="Retry"
+                  accessibilityLabel="Retry loading task lists"
+                  tone="action"
+                  onPress={lists.refresh}
+                />
+              </Group>
+            </>
+          )}
         </View>
       </SafeAreaView>
     );
   }
 
   const hasLists = lists.owned.length > 0 || lists.shared.length > 0;
-  const viewingTrash = !lists.isCached && lists.trashSupported && showTrash;
+  const viewingTrash = lists.trashSupported && showTrash;
 
   return (
     <SafeAreaView style={screenStyle}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.headerRow}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        alwaysBounceVertical
+        refreshControl={
+          <RefreshControl
+            refreshing={!!lists.isCached && !lists.error}
+            tintColor={colors.tint}
+            enabled={!busy}
+            onRefresh={() => {
+              if (!busy) lists.refresh();
+            }}
+          />
+        }
+      >
+        <View style={viewingTrash ? styles.trashToolbar : styles.toolbar}>
           {viewingTrash && (
             <TaskIconButton
               icon="back"
@@ -156,92 +188,96 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
               onPress={() => setShowTrash(false)}
             />
           )}
-          <Text
-            style={[styles.title, styles.headerTitle, { color: colors.text }]}
-            accessibilityRole="header"
-          >
-            {viewingTrash ? 'Deleted lists' : 'Task lists'}
-          </Text>
-          {!viewingTrash && (
-            <TaskIconButton
-              icon="add"
-              label="Create a new task list"
-              onPress={openCreate}
-              disabled={busy || lists.isCached}
-            />
+          {viewingTrash ? (
+            <Text style={[styles.trashTitle, { color: colors.text }]} accessibilityRole="header">
+              Deleted lists
+            </Text>
+          ) : (
+            <>
+              {onOpenSettings && (
+                <TaskIconButton icon="settings" label="Settings" onPress={onOpenSettings} />
+              )}
+              <TaskIconButton
+                icon="add"
+                label="Create a new task list"
+                onPress={openCreate}
+                disabled={busy || lists.isCached}
+              />
+            </>
           )}
         </View>
+        {!viewingTrash && (
+          <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">
+            Task lists
+          </Text>
+        )}
 
         {lists.reminderCleanupFailed && (
           <Text accessibilityLiveRegion="polite" style={[styles.emptyText, mutedText]}>
             List change saved, but some task reminders may still ring on this iPhone.
           </Text>
         )}
-        {lists.isCached && (
+        {lists.isCached && lists.error && (
           <View>
-            <Text style={[styles.emptyText, mutedText]}>
-              {lists.error
-                ? 'Offline — showing saved lists.'
-                : 'Showing saved lists while refreshing.'}
-            </Text>
-            {lists.error && (
-              <RowButton
-                label="Retry"
-                accessibilityLabel="Retry loading task lists"
-                disabled={busy}
-                onPress={lists.refresh}
-              />
-            )}
+            <Text style={[styles.emptyText, mutedText]}>Offline — showing saved lists.</Text>
+            <RowButton
+              label="Retry"
+              accessibilityLabel="Retry loading task lists"
+              disabled={busy}
+              onPress={lists.refresh}
+            />
           </View>
         )}
         {viewingTrash ? (
-          <View style={styles.sectionList}>
+          <Group>
             {lists.trashed.length === 0 && (
               <Text style={[styles.emptyText, mutedText]}>No deleted lists.</Text>
             )}
-            {lists.trashed.map((calendar) => (
+            {lists.trashed.map((calendar, index) => (
               <ListRow
                 key={calendar.url}
                 name={calendar.displayName}
-                busy={busy}
+                divided={index > 0}
+                busy={busy || !!lists.isCached}
                 onRestore={() => setDialog({ kind: 'restore', calendar })}
               />
             ))}
-          </View>
+          </Group>
         ) : (
           <>
             {onOpenSmartView && (
-              <Section title="Smart views">
-                <View style={styles.smartViews}>
-                  {smartViews.map((view) => (
-                    <Pressable
-                      key={view}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open ${view} smart view`}
-                      accessibilityState={{ disabled: busy }}
-                      disabled={busy}
-                      onPress={() => onOpenSmartView(view)}
-                      style={({ pressed }) => [
-                        styles.smartButton,
-                        { backgroundColor: colors.surface, borderColor: colors.border },
-                        pressed && styles.pressed,
+              <View style={styles.smartViews}>
+                {smartViews.map((view) => (
+                  <Pressable
+                    key={view}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${view} smart view`}
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={() => onOpenSmartView(view)}
+                    style={({ pressed }) => [
+                      styles.smartButton,
+                      {
+                        backgroundColor: colors.groupSurface,
+                        flexBasis: fontScale >= 1.6 ? '100%' : '47%',
+                      },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.smartGlyph,
+                        { backgroundColor: busy ? colors.muted : smartViewColors[view] },
                       ]}
                     >
-                      <MaterialCommunityIcons
-                        name={smartViewIcons[view]}
-                        size={22}
-                        color={busy ? colors.muted : colors.action}
-                        accessible={false}
-                      />
-                      <Text
-                        style={[styles.smartLabel, { color: busy ? colors.muted : colors.text }]}
-                      >
-                        {view}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </Section>
+                      <AppIcon name={smartViewIcons[view]} size={18} color="#fff" />
+                    </View>
+                    <Text style={[styles.smartLabel, { color: busy ? colors.muted : colors.text }]}>
+                      {view}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
             )}
             {!hasLists && (
               <View style={styles.empty}>
@@ -252,11 +288,12 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
             )}
 
             {lists.owned.length > 0 && (
-              <Section title="My lists">
-                {lists.owned.map((calendar) => (
+              <Group title="My lists">
+                {lists.owned.map((calendar, index) => (
                   <ListRow
                     key={calendar.url}
                     name={calendar.displayName}
+                    divided={index > 0}
                     subtitle={shareSubtitle(lists.getShares(calendar.url))}
                     busy={busy}
                     onRename={!lists.isCached ? () => openRename(calendar) : undefined}
@@ -283,15 +320,17 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
                     }
                   />
                 ))}
-              </Section>
+              </Group>
             )}
 
             {lists.shared.length > 0 && (
-              <Section title="Shared with me">
-                {lists.shared.map((calendar) => (
+              <Group title="Shared with me">
+                {lists.shared.map((calendar, index) => (
                   <ListRow
                     key={calendar.url}
                     name={calendar.displayName}
+                    divided={index > 0}
+                    shared
                     subtitle={calendar.canWrite ? 'Shared with you' : 'Shared with you · read-only'}
                     busy={busy}
                     onUnsubscribe={
@@ -307,29 +346,21 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
                     }
                   />
                 ))}
-              </Section>
+              </Group>
             )}
             {!lists.isCached && lists.trashSupported && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Deleted lists"
-                disabled={busy}
-                onPress={() => {
-                  lists.refresh();
-                  setShowTrash(true);
-                }}
-                style={({ pressed }) => [styles.deletedListsLink, pressed && styles.pressed]}
-              >
-                <MaterialCommunityIcons
-                  name="trash-can-outline"
-                  size={22}
-                  color={busy ? colors.muted : colors.text}
-                  accessible={false}
+              <Group>
+                <GroupRow
+                  label="Deleted lists"
+                  icon="trash-outline"
+                  disclosure
+                  disabled={busy}
+                  onPress={() => {
+                    lists.refresh();
+                    setShowTrash(true);
+                  }}
                 />
-                <Text style={[styles.rowButtonText, { color: busy ? colors.muted : colors.text }]}>
-                  Deleted lists
-                </Text>
-              </Pressable>
+              </Group>
             )}
           </>
         )}
@@ -489,24 +520,11 @@ export function ListsScreen({ session, options, onOpenList, onOpenSmartView }: L
   );
 }
 
-interface SectionProps {
-  title: string;
-  children: React.ReactNode;
-}
-
-function Section({ title, children }: SectionProps) {
-  const colors = useAuthColors();
-  return (
-    <View style={styles.section}>
-      <Text style={[styles.sectionTitle, { color: colors.muted }]}>{title}</Text>
-      <View style={styles.sectionList}>{children}</View>
-    </View>
-  );
-}
-
 interface ListRowProps {
   name: string;
   subtitle?: string | null;
+  shared?: boolean;
+  divided: boolean;
   busy: boolean;
   onRename?: () => void;
   onShare?: () => void;
@@ -520,6 +538,8 @@ interface ListRowProps {
 function ListRow({
   name,
   subtitle,
+  shared,
+  divided,
   busy,
   onRename,
   onShare,
@@ -529,91 +549,105 @@ function ListRow({
   onUnsubscribe,
   onOpen,
 }: ListRowProps) {
-  const colors = useAuthColors();
-  const nameStyle = [styles.rowName, { color: colors.text }];
-  const hasActions =
-    onRename !== undefined ||
-    onShare !== undefined ||
-    onDelete !== undefined ||
-    onTrash !== undefined ||
-    onRestore !== undefined ||
-    onUnsubscribe !== undefined;
+  const [showActions, setShowActions] = useState(false);
+  const [swiped, setSwiped] = useState(false);
+  const actions = [
+    { label: 'Rename', accessibilityLabel: `Rename ${name}`, onPress: onRename },
+    { label: 'Share', accessibilityLabel: `Share ${name}`, onPress: onShare },
+    { label: 'Delete', accessibilityLabel: `Delete ${name}`, onPress: onDelete, destructive: true },
+    {
+      label: 'Move to Trash',
+      accessibilityLabel: `Move ${name} to Trash`,
+      onPress: onTrash,
+      destructive: true,
+    },
+    {
+      label: 'Unsubscribe',
+      accessibilityLabel: `Unsubscribe from ${name}`,
+      onPress: onUnsubscribe,
+      destructive: true,
+    },
+  ].filter(({ onPress }) => onPress !== undefined);
+  const removal = actions.find(({ destructive }) => destructive);
+  const swipe = PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, { dx, dy, moveX }) =>
+      !busy &&
+      !!removal &&
+      Math.abs(dx) > 24 &&
+      Math.abs(dx) > 2 * Math.abs(dy) &&
+      (dx < 0 || (swiped && moveX - dx > 24)),
+    onPanResponderRelease: (_, { dx }) => {
+      if (dx < -44) setSwiped(true);
+      if (dx > 44) setSwiped(false);
+    },
+  });
+
   return (
-    <View
-      style={[styles.row, { borderColor: colors.border }]}
-      accessibilityRole="listitem"
-      accessibilityLabel={name}
-    >
-      <View style={styles.rowText}>
-        {onOpen ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Open list ${name}`}
+    <View {...swipe.panHandlers}>
+      {divided && <GroupDivider />}
+      <View style={styles.row}>
+        <GroupRow
+          label={name}
+          accessibilityLabel={`Open list ${name}`}
+          subtitle={subtitle}
+          icon={shared ? 'people-outline' : 'list-circle-outline'}
+          disclosure={!!onOpen}
+          disabled={busy}
+          onPress={onOpen}
+          style={{ flex: 1 }}
+        />
+        {!!actions.length && (
+          <TaskIconButton
+            icon="more"
+            label={`Actions for ${name}`}
             disabled={busy}
-            onPress={onOpen}
-            style={{ minHeight: 44, justifyContent: 'center' }}
-          >
-            <Text style={nameStyle}>{name}</Text>
-          </Pressable>
-        ) : (
-          <Text style={nameStyle}>{name}</Text>
+            onPress={() => {
+              setSwiped(false);
+              setShowActions(true);
+            }}
+          />
         )}
-        {subtitle !== undefined && subtitle !== null && (
-          <Text style={[styles.rowSubtitle, { color: colors.muted }]}>{subtitle}</Text>
+        {onRestore && (
+          <GroupRow
+            label="Restore"
+            accessibilityLabel={`Restore ${name}`}
+            tone="action"
+            disabled={busy}
+            onPress={onRestore}
+          />
         )}
       </View>
-      {hasActions && (
-        <View style={styles.rowActions}>
-          {onRename !== undefined && (
-            <TaskIconButton
-              icon="rename"
-              label={`Rename ${name}`}
-              disabled={busy}
-              onPress={onRename}
-            />
-          )}
-          {onShare !== undefined && (
-            <TaskIconButton
-              icon="share"
-              label={`Share ${name}`}
-              disabled={busy}
-              onPress={onShare}
-            />
-          )}
-          {onUnsubscribe !== undefined && (
-            <TaskIconButton
-              icon="unsubscribe"
-              label={`Unsubscribe from ${name}`}
-              disabled={busy}
-              onPress={onUnsubscribe}
-            />
-          )}
-          {onDelete !== undefined && (
-            <RowButton
-              label="Delete"
-              accessibilityLabel={`Delete ${name}`}
-              disabled={busy}
-              destructive
-              onPress={onDelete}
-            />
-          )}
-          {onTrash && (
-            <TaskIconButton
-              icon="trash"
-              label={`Move ${name} to Trash`}
-              disabled={busy}
-              onPress={onTrash}
-            />
-          )}
-          {onRestore && (
-            <RowButton
-              label="Restore"
-              accessibilityLabel={`Restore ${name}`}
-              disabled={busy}
-              onPress={onRestore}
-            />
-          )}
-        </View>
+      {swiped && removal && !busy && (
+        <GroupRow
+          label={removal.label}
+          accessibilityLabel={removal.accessibilityLabel}
+          tone="destructive"
+          icon="trash-outline"
+          onPress={() => {
+            setSwiped(false);
+            removal.onPress?.();
+          }}
+        />
+      )}
+      {showActions && !busy && !!actions.length && (
+        <GroupSheet title={name} onClose={() => setShowActions(false)}>
+          <Group>
+            {actions.map((action, index) => (
+              <View key={action.label}>
+                {index > 0 && <GroupDivider />}
+                <GroupRow
+                  label={action.label}
+                  accessibilityLabel={action.accessibilityLabel}
+                  tone={action.destructive ? 'destructive' : undefined}
+                  onPress={() => {
+                    setShowActions(false);
+                    action.onPress?.();
+                  }}
+                />
+              </View>
+            ))}
+          </Group>
+        </GroupSheet>
       )}
     </View>
   );
@@ -976,54 +1010,59 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   title: {
-    fontSize: 26,
+    fontSize: 34,
     fontWeight: '700',
   },
   errorText: {
     fontSize: 15,
     textAlign: 'center',
   },
-  retryButton: {
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 28,
-    paddingVertical: 12,
-  },
-  retryText: {
-    fontSize: 15,
-    fontWeight: '600',
-  },
   scrollContent: {
     padding: 20,
     gap: 16,
   },
-  headerRow: {
+  toolbar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginBottom: -12,
+    minHeight: 44,
+  },
+  trashToolbar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  headerTitle: { flex: 1 },
+  trashTitle: { flex: 1, fontSize: 26, fontWeight: '700' },
   smartViews: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
   smartButton: {
-    flexBasis: '47%',
     flexGrow: 1,
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
+    minHeight: 74,
     gap: 8,
     borderRadius: 12,
-    borderWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
+  },
+  smartGlyph: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   smartLabel: {
     flexShrink: 1,
     fontWeight: '600',
-    fontSize: 14,
+    fontSize: 17,
+  },
+  sectionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   empty: {
     paddingVertical: 32,
@@ -1033,49 +1072,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
     textAlign: 'center',
   },
-  section: {
-    gap: 8,
-  },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  sectionList: {
-    gap: 8,
-  },
   row: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
-  },
-  rowName: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  rowSubtitle: {
-    fontSize: 13,
-  },
-  rowActions: {
-    flexDirection: 'row',
-    gap: 2,
-  },
-  deletedListsLink: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
   },
   rowButton: {
     borderRadius: 8,

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { useColorScheme } from 'react-native';
+import { SymbolView } from 'expo-symbols';
+import { Platform, useColorScheme } from 'react-native';
 
 import type { CalDAVCalendar } from '@/services/caldav/types';
 import type { SharePrincipal } from '@/services/caldav/sharing';
@@ -11,7 +11,6 @@ import { ListsScreen } from '@/features/lists/lists-screen';
 jest.mock('@/features/lists/use-lists', () => ({
   useLists: jest.fn(),
 }));
-jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => jest.fn(() => null));
 jest.mock('react-native', () => {
   const actual = jest.requireActual('react-native');
   return Object.defineProperty(Object.create(actual), 'useColorScheme', { value: jest.fn() });
@@ -88,11 +87,21 @@ function renderScreen(overrides: Partial<UseListsResult> = {}) {
   return render(<ListsScreen session={SESSION} />);
 }
 
+async function openActions(name = 'Tasks') {
+  await fireEvent.press(screen.getByRole('button', { name: `Actions for ${name}` }));
+}
+
+async function chooseAction(label: string, name = 'Tasks') {
+  await openActions(name);
+  await fireEvent.press(screen.getByRole('button', { name: label }));
+}
+
 describe('ListsScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(useColorScheme).mockReturnValue('light');
   });
+  afterEach(() => jest.restoreAllMocks());
 
   it('shows a loading state', async () => {
     await renderScreen({ status: 'loading', owned: [], shared: [] });
@@ -128,11 +137,13 @@ describe('ListsScreen', () => {
 
   it('offers rename + delete for owned lists but only unsubscribe for shared lists', async () => {
     await renderScreen();
-    // Owned row: rename and delete, but no unsubscribe.
+    expect(screen.queryByLabelText('Rename Tasks')).toBeNull();
+    await openActions();
     expect(screen.getByLabelText('Rename Tasks')).toBeDefined();
     expect(screen.getByLabelText('Delete Tasks')).toBeDefined();
     expect(screen.queryByLabelText('Unsubscribe Tasks')).toBeNull();
-    // Shared row: unsubscribe, but no rename or delete of the owner's data.
+    await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    await openActions("Bob's Tasks");
     expect(screen.getByLabelText("Unsubscribe from Bob's Tasks")).toBeDefined();
     expect(screen.queryByLabelText("Rename Bob's Tasks")).toBeNull();
     expect(screen.queryByLabelText("Delete Bob's Tasks")).toBeNull();
@@ -155,21 +166,22 @@ describe('ListsScreen', () => {
 
   it('groups the named Smart views with distinct icons and accessible touch targets', async () => {
     const open = jest.fn();
+    jest.replaceProperty(Platform, 'OS', 'ios');
     jest.mocked(useColorScheme).mockReturnValue('dark');
     mockUseLists.mockReturnValue(listsResult({}));
     await render(<ListsScreen session={SESSION} onOpenSmartView={open} />);
 
     for (const [view, icon] of [
-      ['Today', 'calendar-today'],
-      ['Scheduled', 'calendar-clock'],
-      ['All', 'format-list-bulleted'],
-      ['Important', 'flag-outline'],
+      ['Today', 'calendar'],
+      ['Scheduled', 'calendar.badge.clock'],
+      ['All', 'list.bullet'],
+      ['Important', 'flag'],
     ]) {
       const tile = screen.getByRole('button', { name: `Open ${view} smart view` });
-      expect(tile).toHaveStyle({ minHeight: 44, backgroundColor: '#1e293b' });
+      expect(tile).toHaveStyle({ minHeight: 74, backgroundColor: '#1c1c1e' });
       expect(screen.getByText(view)).toHaveStyle({ color: '#f8fafc' });
-      expect(MaterialCommunityIcons).toHaveBeenCalledWith(
-        expect.objectContaining({ name: icon, color: '#93c5fd' }),
+      expect(SymbolView).toHaveBeenCalledWith(
+        expect.objectContaining({ name: icon, tintColor: '#fff' }),
         undefined,
       );
       await fireEvent.press(tile);
@@ -206,7 +218,7 @@ describe('ListsScreen', () => {
     const renameList = jest.fn(async () => true);
     await renderScreen({ renameList });
 
-    await fireEvent.press(screen.getByLabelText('Rename Tasks'));
+    await chooseAction('Rename Tasks');
     const input = screen.getByLabelText('New list name');
     expect(input).toBeDefined();
     expect(input.props.value).toBe('Tasks');
@@ -220,7 +232,7 @@ describe('ListsScreen', () => {
     const renameList = jest.fn(async () => true);
     await renderScreen({ renameList });
 
-    await fireEvent.press(screen.getByLabelText('Rename Tasks'));
+    await chooseAction('Rename Tasks');
     await fireEvent.changeText(screen.getByLabelText('New list name'), '   ');
     await fireEvent.press(screen.getByLabelText('Confirm rename list'));
     expect(renameList).not.toHaveBeenCalled();
@@ -233,7 +245,7 @@ describe('ListsScreen', () => {
       mutationError: 'The server refused to rename the list (HTTP 403).',
     });
 
-    await fireEvent.press(screen.getByLabelText('Rename Tasks'));
+    await chooseAction('Rename Tasks');
     expect(screen.getByText('The server refused to rename the list (HTTP 403).')).toBeDefined();
     // The confirm button is still present (dialog not closed on failure).
     expect(screen.getByLabelText('Confirm rename list')).toBeDefined();
@@ -244,7 +256,7 @@ describe('ListsScreen', () => {
     await renderScreen({ deleteList });
 
     // Pressing Delete opens the confirmation; no delete happens yet.
-    await fireEvent.press(screen.getByLabelText('Delete Tasks'));
+    await chooseAction('Delete Tasks');
     expect(screen.getByText('Permanently delete list?')).toBeDefined();
     expect(deleteList).not.toHaveBeenCalled();
 
@@ -253,7 +265,7 @@ describe('ListsScreen', () => {
     expect(deleteList).not.toHaveBeenCalled();
 
     // Confirming deletes.
-    await fireEvent.press(screen.getByLabelText('Delete Tasks'));
+    await chooseAction('Delete Tasks');
     await fireEvent.press(screen.getByLabelText('Confirm delete list'));
     expect(deleteList).toHaveBeenCalledWith(TASKS.url);
   });
@@ -264,8 +276,8 @@ describe('ListsScreen', () => {
     const trashed = { ...TASKS, url: `${TASKS.url}old/`, displayName: 'Old list' };
     await renderScreen({ trashSupported: true, trashed: [trashed], trashList, restoreList });
 
+    await openActions();
     expect(screen.queryByLabelText('Delete Tasks')).toBeNull();
-    expect(screen.queryByLabelText('Move Shared to Trash')).toBeNull();
     await fireEvent.press(screen.getByLabelText('Move Tasks to Trash'));
     expect(trashList).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText('Confirm move to Trash'));
@@ -297,12 +309,7 @@ describe('ListsScreen', () => {
 
   it('renders labeled icon-only actions with full-sized touch targets', async () => {
     await renderScreen({ trashSupported: true, sharingSupported: true, isMutating: true });
-    for (const name of [
-      'Rename Tasks',
-      'Share Tasks',
-      'Move Tasks to Trash',
-      "Unsubscribe from Bob's Tasks",
-    ]) {
+    for (const name of ['Actions for Tasks', "Actions for Bob's Tasks"]) {
       const button = screen.getByRole('button', { name });
       expect(button).toBeDisabled();
       expect(button).toHaveStyle({ minWidth: 44, minHeight: 44 });
@@ -318,16 +325,15 @@ describe('ListsScreen', () => {
       sharingSupported: true,
       mutationError: 'The server refused the change.',
     });
-    expect(screen.root).toHaveStyle({ backgroundColor: '#ffffff' });
+    expect(screen.root).toHaveStyle({ backgroundColor: '#f2f2f7' });
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Rename Tasks' }));
+    await chooseAction('Rename Tasks');
     await fireEvent.changeText(screen.getByLabelText('New list name'), 'Edited list name');
 
     jest.mocked(useColorScheme).mockReturnValue('dark');
-    jest.mocked(MaterialCommunityIcons).mockClear();
     await rerender(<ListsScreen session={SESSION} />);
 
-    expect(screen.root).toHaveStyle({ backgroundColor: '#0f172a' });
+    expect(screen.root).toHaveStyle({ backgroundColor: '#000000' });
     expect(screen.getByRole('header', { name: 'Task lists' })).toHaveStyle({ color: '#f8fafc' });
     expect(screen.getByText('Shared with you · read-only')).toHaveStyle({ color: '#cbd5e1' });
     expect(screen.getByRole('header', { name: 'Rename list' }).parent).toHaveStyle({
@@ -339,20 +345,9 @@ describe('ListsScreen', () => {
     });
     expect(screen.getByText('The server refused the change.')).toHaveStyle({ color: '#fca5a5' });
 
-    for (const name of [
-      'pencil-outline',
-      'share-variant-outline',
-      'trash-can-outline',
-      'link-off',
-    ]) {
-      expect(MaterialCommunityIcons).toHaveBeenCalledWith(
-        expect.objectContaining({ name, color: '#f8fafc' }),
-        undefined,
-      );
-    }
     await fireEvent.press(screen.getByRole('button', { name: 'Cancel renaming a list' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Deleted lists' }));
-    expect(screen.root).toHaveStyle({ backgroundColor: '#0f172a' });
+    expect(screen.root).toHaveStyle({ backgroundColor: '#000000' });
     expect(screen.getByRole('header', { name: 'Deleted lists' })).toHaveStyle({ color: '#f8fafc' });
   });
 
@@ -362,12 +357,13 @@ describe('ListsScreen', () => {
   ] as const)('uses the dark palette in the %s state', async (status, message, color) => {
     jest.mocked(useColorScheme).mockReturnValue('dark');
     await renderScreen({ status, owned: [], shared: [] });
-    expect(screen.root).toHaveStyle({ backgroundColor: '#0f172a' });
+    expect(screen.root).toHaveStyle({ backgroundColor: '#000000' });
     expect(screen.getByText(message)).toHaveStyle({ color });
   });
 
   it('refuses to offer delete for a shared list', async () => {
     await renderScreen();
+    await openActions("Bob's Tasks");
     expect(screen.queryByLabelText("Delete Bob's Tasks")).toBeNull();
   });
 
@@ -375,7 +371,7 @@ describe('ListsScreen', () => {
     const unsubscribeList = jest.fn(async () => true);
     await renderScreen({ unsubscribeList });
 
-    await fireEvent.press(screen.getByLabelText("Unsubscribe from Bob's Tasks"));
+    await chooseAction("Unsubscribe from Bob's Tasks", "Bob's Tasks");
     expect(screen.getByText('Unsubscribe?')).toBeDefined();
     expect(unsubscribeList).not.toHaveBeenCalled();
 
@@ -384,10 +380,12 @@ describe('ListsScreen', () => {
   });
 
   it('offers the Share action only when the server supports sharing', async () => {
-    await renderScreen();
+    const { rerender } = await renderScreen();
+    await openActions();
     expect(screen.queryByLabelText('Share Tasks')).toBeNull();
 
-    await renderScreen({ sharingSupported: true });
+    mockUseLists.mockReturnValue(listsResult({ sharingSupported: true }));
+    await rerender(<ListsScreen session={SESSION} />);
     expect(screen.getByLabelText('Share Tasks')).toBeDefined();
   });
 
@@ -422,7 +420,7 @@ describe('ListsScreen', () => {
       searchSharePrincipals,
     });
 
-    await fireEvent.press(screen.getByLabelText('Share Tasks'));
+    await chooseAction('Share Tasks');
     expect(screen.getByText('Share “Tasks”')).toBeDefined();
     expect(refreshShares).toHaveBeenCalledWith(TASKS.url);
 
@@ -451,7 +449,7 @@ describe('ListsScreen', () => {
       revokeShare,
     });
 
-    await fireEvent.press(screen.getByLabelText('Share Tasks'));
+    await chooseAction('Share Tasks');
 
     await fireEvent.press(screen.getByLabelText('Toggle access for Bob, currently Read-only'));
     expect(updateShareAccess).toHaveBeenCalledWith(

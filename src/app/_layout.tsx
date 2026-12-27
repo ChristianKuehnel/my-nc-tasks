@@ -3,6 +3,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { Platform, useColorScheme } from 'react-native';
+import { AuthProvider, useSession } from '@/features/auth/auth-provider';
+import { useAuthColors } from '@/features/auth/use-auth-colors';
 import { TaskNavigationProvider } from '@/features/tasks/task-navigation';
 import { enableForegroundTaskReminders } from '@/services/notifications/task-reminders';
 
@@ -12,6 +14,7 @@ SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
+  const colors = useAuthColors();
 
   useEffect(() => {
     void SplashScreen.hideAsync();
@@ -27,10 +30,27 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <TaskNavigationProvider>
-        <Stack screenOptions={{ headerShown: false }} />
-      </TaskNavigationProvider>
+      <AuthProvider>
+        <TaskStack backgroundColor={colors.groupBackground} />
+      </AuthProvider>
       <StatusBar style="auto" />
     </ThemeProvider>
+  );
+}
+
+function TaskStack({ backgroundColor }: { backgroundColor: string }) {
+  const { session } = useSession();
+  return (
+    <TaskNavigationProvider signedIn={session !== null}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }}>
+        <Stack.Screen name="index" />
+        <Stack.Protected guard={session !== null}>
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="tasks" />
+          <Stack.Screen name="smart-tasks" />
+          <Stack.Screen name="task-editor" />
+        </Stack.Protected>
+      </Stack>
+    </TaskNavigationProvider>
   );
 }

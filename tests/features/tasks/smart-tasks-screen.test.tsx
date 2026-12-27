@@ -55,4 +55,13 @@ it('shows results from readable lists and retains the source when another list f
   expect(screen.getByRole('alert')).toHaveTextContent(/Some lists could not be loaded/);
   expect(listTasks).toHaveBeenCalledTimes(2);
   expect(listTasks).not.toHaveBeenCalledWith(session, unreadable);
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Sort tasks' }));
+  expect(screen.getByRole('button', { name: 'Sort by Date', selected: true })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole('button', { name: 'Sort by Priority' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Sort tasks' }));
+  expect(
+    screen.getByRole('button', { name: 'Sort by Priority', selected: true }),
+  ).toBeOnTheScreen();
+  expect(listTasks).toHaveBeenCalledTimes(2);
 });

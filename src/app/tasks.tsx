@@ -1,14 +1,14 @@
 import { Redirect, router } from 'expo-router';
-import { useAuth } from '@/features/auth/use-auth';
+import { useSession } from '@/features/auth/auth-provider';
 import { useTaskNavigation } from '@/features/tasks/task-navigation';
 import { TasksScreen } from '@/features/tasks/tasks-screen';
 
 export default function TasksRoute() {
-  const auth = useAuth();
+  const auth = useSession();
   const navigation = useTaskNavigation(auth.session);
   if (auth.status === 'restoring') return null;
   if (!auth.session) return <Redirect href="/" />;
-  if (!navigation?.calendar) return <Redirect href="/lists" />;
+  if (!navigation?.calendar) return <Redirect href="/" />;
 
   return (
     <TasksScreen

@@ -106,33 +106,37 @@ one button with a press counter. On a physical iPhone, verify that:
 > **Gate note (Phase 0.5):** this human verification on a physical iPhone is
 > mandatory. An automated test is not a substitute.
 
-### Connection screen appearance (issue #28)
+### Settings and first launch (#133)
 
 On a physical iPhone in Expo Go, set **Settings → Display & Brightness**
-to Dark. Open the app signed out and check that the heading, server label,
+to Dark. Open the app signed out. The app should open its **Settings** screen
+for Nextcloud setup. Check that the heading, server label,
 placeholder, typed URL, validation error, and Continue button are readable.
-Start sign-in and check the waiting text and Cancel button. Once signed in,
-check the server and user details, Task lists, and Log out. Switch back to
-Light and confirm the connection screen updates without restarting the app.
+Start sign-in and check the waiting text and Cancel button. Complete sign-in
+and confirm the app opens **Task lists** directly, including after relaunch.
+Open Settings with the gear and check the account details, feedback link,
+and **Sign Out** confirmation. Back should return to Task lists; a confirmed
+sign-out should return to the setup form with no way to navigate back to
+signed-in screens. Switch to Light and verify that appearance updates
+without restarting.
 
 ### Phase 1.3: verifying task-list navigation
 
-In Expo Go, sign in on the dedicated test account. The **Connected**
-screen should show **Task lists** on a blue button and
-offer **Log out**, with no Hello World shortcut. Tap **Task lists**.
-The app should open the task-list screen even if discovery is still
-loading, finds no lists, or reports an error.
+In Expo Go, sign in on the dedicated test account. **Task lists** should
+open even if discovery is still loading, finds no lists, or reports an
+error. The Settings gear should work in each state.
 Once the lists load, create a uniquely named test list and confirm it
 appears without leaving the screen.
 Tap an active list name to open its tasks (Phase 2.6).
 In **Task lists**, use the header plus to open **New task list**. Verify
 the four Smart view tiles each open their named destination, including
-with larger iOS text size. Open **Deleted lists** and go back using the
-chevron beside its title.
+with larger iOS text size. Pull down to refresh the overview. Open
+**Deleted lists** and go back using the chevron beside its title.
 Switch iOS between Light and Dark while **Task lists** is open. Check that
 the list overview, Smart views, and **Deleted lists** follow the device
-appearance and that text and row actions are readable. Open **Rename list**
-and **Share** and check the dialogs and input fields in Dark Mode.
+appearance and that text and row actions are readable. Open **Rename**
+and **Share** from a list’s ellipsis and check the dialogs and input fields
+in Dark Mode.
 
 ### Phase 2.6: task screen on iPhone
 
@@ -142,10 +146,12 @@ The header groups the back chevron, list title, and refresh icon.
 1. Type a task title in the **New task** field and tap the plus icon or
    **Done** on the keyboard. In a saved writable list, repeat in airplane
    mode and verify the task appears once after reconnecting. Open a task and
-   edit the title, notes, priority, and due
-   date. Tap the checkmark beside the editor title to save, then confirm
+   edit the title and notes, select a priority from its sheet, and turn on
+   **Due** to reveal the native picker. Tap the checkmark to save, then confirm
    the values match Nextcloud Tasks after refreshing. In a read-only task
-   the editor header only offers the back chevron.
+   the editor header only offers the back chevron. Turn on Start and Due
+   for an editable task and try saving with Due before Start; the schedule
+   should show an error without sending the edit.
 2. Tap the circle to complete the task. Verify that the circle is checked
    and the task moves below the **Completed** separator with its title
    struck through when shown. Completed tasks start hidden. Tap the
@@ -160,8 +166,10 @@ The header groups the back chevron, list title, and refresh icon.
    Check that the task screen stays readable in Light and Dark mode.
 5. In a task editor, swipe right from the iPhone's left edge. Confirm the
    gesture returns to the current list's tasks. Swipe again to return to
-   the list overview. Neither swipe should reveal **Connected**, even
-   while the screen is sliding. A third swipe returns to **Connected**.
+   the list overview. The overview is the root screen.
+6. With large Dynamic Type and VoiceOver, check that the toolbar buttons,
+   date toggles, settings links, and selected options in sheets are labeled
+   and usable. Check that long task and list names wrap without hiding controls.
 
 ### Subtasks on iPhone (#97)
 
@@ -214,9 +222,9 @@ restart after a successful MOVE response goes missing, and a collision
 that pauses a partly completed group before retry. Manual interruption is
 not necessary to reproduce those failure cases.
 
-For a task with no start date (#168), open **Repeat options** while online.
-Check that **Repeat start** shows today's date and can be changed. Select
-a frequency and save. Reopen the task and check both the saved start and
+For a task with no start date (#168), open **Repeat** while online and select
+a frequency. Check that **Repeat start** shows today's date and can be changed.
+Save, then reopen the task and check both the saved start and
 the repeat rule. Closing the options without saving should leave the task
 undated.
 
@@ -225,13 +233,14 @@ undated.
 From **Task lists**, open Today, Scheduled, All, and Important. Using two
 disposable lists, check that an overdue task appears in Today, a future
 dated task appears in Scheduled, a task with priority 1 appears in
-Important, and completed tasks appear last in All. Try each sort option
+Important, and completed tasks appear last in All. Open **Sort tasks** and try each option,
 and open a task to confirm its original list and permissions are retained.
 
 ### Phase 1.4: verifying rename, delete, and unsubscribe
 
-In Expo Go, sign in on the dedicated test account and open the task-list
-screen. For each operation, verify:
+In Expo Go, sign in on the dedicated test account. Tap the ellipsis on a
+list row to open its actions. Swiping left exposes a removal shortcut where
+one is available; verify the swipe alone makes no change.
 
 **Rename (owned list):**
 
@@ -262,9 +271,9 @@ screen. For each operation, verify:
 
 **Permission awareness:**
 
-- Owned lists show **Rename** and **Delete** buttons; **Unsubscribe** is
-  not offered.
-- Shared lists show only **Unsubscribe**; **Rename** and **Delete** are
+- Owned lists offer **Rename** and **Move to Trash** (or **Delete** when
+  Trash is unavailable); **Unsubscribe** is not offered.
+- Shared lists offer only **Unsubscribe**; **Rename** and **Delete** are
   not offered (the app never attempts to delete a shared owner’s data).
 
 **Error surfacing:**
@@ -339,13 +348,13 @@ run `pnpm format && pnpm check` before committing/pushing.
 ### Phase 1.7: verifying list trash and restore
 
 On a dedicated Nextcloud account with calendar trash enabled, create a
-disposable task list and add a task using Nextcloud Tasks. In Expo Go, use
-the **Move to Trash** icon (outlined trash can) and confirm the list
+disposable task list and add a task using Nextcloud Tasks. In Expo Go, choose
+**Move to Trash** from the list’s ellipsis and confirm the list
 disappears from the active view.
 At the bottom of the list overview, open **Deleted lists** (trash-can icon),
 restore the list, and confirm that both the list and its
-task return. Shared lists should still offer only the broken-link
-**Unsubscribe** icon. Tap it and verify the confirmation appears before
+task return. Shared lists should still offer only **Unsubscribe** in
+their action menu. Tap it and verify the confirmation appears before
 the shared list is removed.
 
 On a server without positive calendar trash retention, **Deleted lists** and
@@ -534,7 +543,7 @@ task untouched as a control; it should still ring. Reopen the completed
 task and check that its reminder was not restored.
 
 For sign-out (#120), schedule two task reminders a few minutes ahead.
-Return to **Connected**, switch to airplane mode, and tap **Log out**.
+Open the app’s **Settings** with the gear, switch to airplane mode, and confirm **Sign Out**.
 The login screen should appear without a cleanup warning, and neither
 reminder should fire. After reconnecting and signing in, check that the
 tasks still exist and their reminders have not been restored.
@@ -640,7 +649,7 @@ bundled with Node 22.x cannot start pnpm 12), pnpm pinned via the
 
 ## EAS builds and distribution
 
-The connected screen's **Send feedback on GitHub** link opens the project's
+The Settings screen's **Send feedback on GitHub** link opens the project's
 public issue form in the browser. The app does not attach server or account
 information, task content, or logs. Review any details before posting them.
 

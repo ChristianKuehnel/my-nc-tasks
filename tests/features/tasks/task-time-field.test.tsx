@@ -53,7 +53,7 @@ it('edits a named-zone due time without converting its wall clock or TZID', asyn
     value: '2027-03-28T09:30:00',
     tzid: 'Europe/Berlin',
   });
-  await fireEvent.press(screen.getByRole('button', { name: 'Clear Due' }));
+  await fireEvent(screen.getByRole('switch', { name: 'Due' }), 'valueChange', false);
   expect(onChange).toHaveBeenLastCalledWith(null);
 });
 

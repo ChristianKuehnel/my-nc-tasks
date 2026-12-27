@@ -1,9 +1,10 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useState } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Platform, Switch, Text, View } from 'react-native';
+import { GroupDivider, GroupRow } from '@/components/grouped-controls';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import type { TaskTime } from '@/services/caldav';
-import { TaskButton, TaskField } from './task-controls';
+import { TaskField } from './task-controls';
 
 function pickerDate(time: TaskTime): Date {
   if (time.kind === 'date') return new Date(`${time.value}T12:00:00Z`);
@@ -72,35 +73,57 @@ export function TaskTimeField({
   // Retain a timed field's own kind and zone if switched to all-day and back.
   const [timed, setTimed] = useState(() => (value?.kind !== 'date' ? value : null));
   if (Platform.OS !== 'ios')
-    return <TextTimeField label={label} value={value} onChange={onChange} />;
+    return (
+      <View style={{ padding: 14 }}>
+        <TextTimeField label={label} value={value} onChange={onChange} />
+      </View>
+    );
   const date = value ? pickerDate(value) : null;
   const valid = date !== null && Number.isFinite(date.getTime());
   return (
-    <View style={{ gap: 4 }}>
-      <Text style={{ color: colors.text }}>{label}</Text>
-      {value ? (
+    <View>
+      <GroupRow
+        label={label}
+        icon="calendar-outline"
+        trailing={
+          <Switch
+            accessibilityRole="switch"
+            accessibilityLabel={label}
+            accessibilityState={{ checked: !!value, disabled: busy }}
+            disabled={busy}
+            hitSlop={7}
+            value={!!value}
+            onValueChange={(enabled) =>
+              onChange(enabled ? (other ?? { kind: 'date', value: localDay() }) : null)
+            }
+          />
+        }
+      />
+      {value && (
         <>
-          {valid ? (
-            <DateTimePicker
-              accessibilityLabel={
-                value.kind === 'date' ? `${label} date` : `${label} date and time`
-              }
-              mode={value.kind === 'date' ? 'date' : 'datetime'}
-              display="compact"
-              value={date}
-              // Treat floating and TZID values as wall-clock components, not
-              // as instants in the device zone (including at DST transitions).
-              timeZoneName={value.kind === 'utc' ? undefined : 'UTC'}
-              disabled={busy}
-              onValueChange={(_, selected) => onChange(fromPicker(selected, value))}
-            />
-          ) : (
-            <Text style={{ color: colors.muted }}>Unsupported saved date: {value.value}</Text>
-          )}
-          {value.kind === 'zoned' && <Text style={{ color: colors.muted }}>{value.tzid}</Text>}
+          <View style={{ paddingHorizontal: 14, gap: 6 }}>
+            {valid ? (
+              <DateTimePicker
+                accessibilityLabel={
+                  value.kind === 'date' ? `${label} date` : `${label} date and time`
+                }
+                mode={value.kind === 'date' ? 'date' : 'datetime'}
+                display="compact"
+                value={date}
+                // Floating and TZID values are wall-clock components, not device-zone instants.
+                timeZoneName={value.kind === 'utc' ? undefined : 'UTC'}
+                disabled={busy}
+                onValueChange={(_, selected) => onChange(fromPicker(selected, value))}
+              />
+            ) : (
+              <Text style={{ color: colors.muted }}>Unsupported saved date: {value.value}</Text>
+            )}
+            {value.kind === 'zoned' && <Text style={{ color: colors.muted }}>{value.tzid}</Text>}
+          </View>
           {valid && (
-            <TaskButton
+            <GroupRow
               label={value.kind === 'date' ? `Add time to ${label}` : `Make ${label} all-day`}
+              tone="action"
               disabled={busy}
               onPress={() => {
                 if (value.kind !== 'date') {
@@ -126,14 +149,8 @@ export function TaskTimeField({
               }}
             />
           )}
-          <TaskButton label={`Clear ${label}`} disabled={busy} onPress={() => onChange(null)} />
+          {label === 'Repeat start' && <GroupDivider />}
         </>
-      ) : (
-        <TaskButton
-          label={`Set ${label}`}
-          disabled={busy}
-          onPress={() => onChange(other ?? { kind: 'date', value: localDay() })}
-        />
       )}
     </View>
   );
