@@ -12,8 +12,20 @@ direction and manual verification on a physical iPhone and a Nextcloud server.
 
 > **Development status:** The app runs on a physical iPhone through Expo Go.
 > Core list and task features are implemented. Offline work and foreground sync
-> are usable today. A signed build has been verified through TestFlight.
-> Further resilience testing is planned; there is no public App Store release yet.
+> are usable today. A signed build is available as an open beta through
+> TestFlight. Further resilience testing is planned; there is no public App
+> Store release yet.
+
+## Open beta test (TestFlight)
+
+The app is in an open beta on TestFlight. Install the free **TestFlight** app
+from the App Store, then join the beta with this link:
+
+<https://testflight.apple.com/join/SGczGQAV>
+
+TestFlight builds require a valid Apple ID and are subject to Apple's beta
+distribution rules. Feedback and bug reports are welcome via
+[GitHub issues](https://github.com/ChristianKuehnel/my-nc-tasks/issues).
 
 ## What works today
 
