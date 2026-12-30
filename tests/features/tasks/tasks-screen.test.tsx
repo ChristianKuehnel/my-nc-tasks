@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Alert, Platform } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Alert, Platform, TextInput } from 'react-native';
 import { TasksScreen } from '@/features/tasks/tasks-screen';
 import { subscribeAutomaticTaskSync } from '@/features/tasks/use-automatic-task-sync';
 import * as service from '@/services/caldav';
@@ -125,7 +125,12 @@ beforeEach(() => {
   jest.mocked(taskEditQueue.list).mockResolvedValue([]);
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.restoreAllMocks();
+  // TextInputState keeps module-level focus state shared across tests.
+  const focused = TextInput.State.currentlyFocusedInput();
+  if (focused != null) TextInput.State.blurTextInput(focused);
+});
 
 it('queues a cached edit with its original revision without attempting a server write', async () => {
   const onBack = jest.fn();
@@ -529,6 +534,7 @@ it('adds a task offline and shows it once as a normal row without a network writ
   expect(screen.getAllByText('Buy tea')).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull();
   expect(screen.getByLabelText('New task title')).toHaveProp('value', '');
+  expect(TextInput.State.currentlyFocusedInput()).not.toBeNull();
 });
 
 const child = {
@@ -877,6 +883,19 @@ it('adds a task from the keyboard, ignores blank submissions, and reloads the li
   );
   expect(service.listTasks).toHaveBeenCalledTimes(2);
   expect(input).toHaveProp('value', '');
+});
+
+it('keeps the new-task field focused after adding a task so more can follow', async () => {
+  jest.mocked(service.createTask).mockResolvedValue(item.url);
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  const input = await screen.findByLabelText('New task title');
+  expect(input).toHaveProp('placeholder', 'Add a task…');
+  expect(TextInput.State.currentlyFocusedInput()).toBeNull();
+  await fireEvent.changeText(input, 'Buy tea');
+  await fireEvent(input, 'submitEditing');
+  await waitFor(() => expect(service.listTasks).toHaveBeenCalledTimes(2));
+  expect(input).toHaveProp('value', '');
+  expect(TextInput.State.currentlyFocusedInput()).not.toBeNull();
 });
 
 it('saves the chosen priority and catches invalid date order before sending an edit', async () => {
