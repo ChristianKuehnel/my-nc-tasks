@@ -341,6 +341,19 @@ it('explains a connection failure when there is no saved snapshot', async () => 
   expect(screen.queryByText('Raw timeout')).toBeNull();
 });
 
+it('shows sync progress in the header instead of shifting the list while syncing', async () => {
+  let resolveList!: (tasks: service.DavTask[]) => void;
+  jest.mocked(service.listTasks).mockReturnValue(new Promise((resolve) => (resolveList = resolve)));
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  expect(screen.getByRole('progressbar', { name: 'Syncing tasks' })).toBeOnTheScreen();
+  expect(screen.queryByText('Working…')).toBeNull();
+  resolveList([item]);
+  expect(await screen.findByRole('button', { name: 'Open Buy milk' })).toBeOnTheScreen();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Refresh tasks' })).toBeOnTheScreen();
+  expect(screen.queryByText('Working…')).toBeNull();
+});
+
 it('reconciles from the complete server list and uses the prior snapshot for missing tasks', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   const completed = {

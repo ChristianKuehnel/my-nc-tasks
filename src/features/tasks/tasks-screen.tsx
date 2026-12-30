@@ -1005,12 +1005,15 @@ export function TasksScreen({
                 icon="refresh"
                 label="Refresh tasks"
                 disabled={busy}
+                busy={busy}
                 onPress={() => void run()}
               />
             </View>
           )}
           {!knownWritable && <Text style={{ color: colors.muted }}>Read-only list</Text>}
-          {!selected && stale && tasks !== null && notice?.kind !== 'warning' && (
+          {/* Gated with !busy: the sync progress spinner lives in the header, and this line
+              must not flash while a refresh is in flight (#210). */}
+          {!selected && stale && !busy && tasks !== null && notice?.kind !== 'warning' && (
             <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
           )}
           {notice && <Notice notice={notice} hasSnapshot={tasks !== null} />}
@@ -1021,11 +1024,6 @@ export function TasksScreen({
                 text: 'Some outdated task reminders may still ring on this iPhone.',
               }}
             />
-          )}
-          {busy && (
-            <Text accessibilityLiveRegion="polite" style={{ color: colors.muted }}>
-              Working…
-            </Text>
           )}
           {queueNotice &&
             !(queueNotice.kind === 'warning' && notice?.kind === 'warning' && tasks !== null) && (

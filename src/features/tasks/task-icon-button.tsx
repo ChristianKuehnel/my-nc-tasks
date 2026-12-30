@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { AppIcon } from '@/components/app-icon';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 
@@ -17,24 +17,31 @@ export function TaskIconButton({
   label,
   onPress,
   disabled = false,
+  busy = false,
 }: {
   icon: keyof typeof icons;
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  /** Show a small spinner instead of the icon while work is in flight, keeping the button's size stable. */
+  busy?: boolean;
 }) {
   const colors = useAuthColors();
   const color = disabled ? colors.muted : colors.tint;
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
+      accessibilityRole={busy ? 'progressbar' : 'button'}
+      accessibilityLabel={busy ? 'Syncing tasks' : label}
+      accessibilityState={{ disabled: disabled || busy }}
+      disabled={disabled || busy}
       onPress={onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
-      <AppIcon name={icons[icon]} size={icon === 'add' ? 24 : 21} color={color} />
+      {busy ? (
+        <ActivityIndicator size="small" color={color} />
+      ) : (
+        <AppIcon name={icons[icon]} size={icon === 'add' ? 24 : 21} color={color} />
+      )}
     </Pressable>
   );
 }
