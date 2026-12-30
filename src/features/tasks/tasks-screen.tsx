@@ -11,6 +11,7 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/app-icon';
@@ -225,9 +226,10 @@ const quickAddStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
   },
-  input: { flex: 1, minHeight: 44, paddingHorizontal: 12, fontSize: 17 },
+  prefix: { paddingLeft: 12, fontSize: 17, fontWeight: '600' },
+  input: { flex: 1, minHeight: 44, paddingLeft: 8, paddingRight: 12, fontSize: 17 },
 });
 
 const sectionStyles = StyleSheet.create({
@@ -267,6 +269,7 @@ export function TasksScreen({
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [title, setTitle] = useState('');
+  const quickAddRef = useRef<TextInputInstance | null>(null);
   const [busy, setBusy] = useState(!selected);
   const [notice, setNotice] = useState<TaskNotice | null>(null);
   const [reminderCleanupFailed, setReminderCleanupFailed] = useState(false);
@@ -792,7 +795,6 @@ export function TasksScreen({
           newTaskTitle,
           at,
         );
-        setTitle('');
         if (!canWrite && notice?.kind === 'warning') setNotice(notice);
         try {
           setEdits(await taskEditQueue.list(session));
@@ -804,7 +806,11 @@ export function TasksScreen({
         }
         return 'queued-locally';
       },
-      () => setTitle(''),
+      () => {
+        // Clear the field and keep it focused so more tasks can be added in a row (#211).
+        setTitle('');
+        TextInput.State.focusTextInput(quickAddRef.current ?? undefined);
+      },
       !canWrite,
     );
   };
@@ -1135,17 +1141,28 @@ export function TasksScreen({
                 <View
                   style={[
                     quickAddStyles.row,
-                    { backgroundColor: colors.groupSurface, borderColor: colors.separator },
+                    { backgroundColor: colors.groupSurface, borderColor: colors.tint },
                   ]}
                 >
+                  <Text
+                    accessible={false}
+                    importantForAccessibility="no-hide-descendants"
+                    style={[quickAddStyles.prefix, { color: colors.tint }]}
+                  >
+                    +
+                  </Text>
+                  {/* blurOnSubmit={false}: single-line inputs default to blur-and-submit;
+                      keep the cursor in the field instead (#211). */}
                   <TextInput
+                    ref={quickAddRef}
                     accessibilityLabel="New task title"
-                    placeholder="New task"
+                    placeholder="Add a task…"
                     placeholderTextColor={colors.muted}
                     style={[quickAddStyles.input, { color: colors.text }]}
                     value={title}
                     onChangeText={setTitle}
                     returnKeyType="done"
+                    blurOnSubmit={false}
                     onSubmitEditing={add}
                   />
                   <TaskIconButton
