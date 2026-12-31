@@ -34,6 +34,7 @@ export interface TaskSnapshot<T extends DavTask = DavTask> {
 const NS = 'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"';
 const PROPERTIES = '<D:prop><D:getetag/><C:calendar-data/></D:prop>';
 const BATCH_SIZE = 50;
+const GET_CONCURRENCY = 5;
 const MAX_SYNC_BASELINE_AGE_MS = 24 * 60 * 60 * 1000;
 const STRONG_ETAG = /^"[\x21\x23-\x7e\x80-\xff]*"$/;
 const SABRE_SYNC_TOKEN = /^http:\/\/sabre\.io\/ns\/sync\/(\d+)$/;
@@ -42,6 +43,11 @@ const taskQuery = (withData: boolean) => `<C:calendar-query ${NS}>
   ${withData ? PROPERTIES : '<D:prop><D:getetag/></D:prop>'}
   <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter>
 </C:calendar-query>`;
+
+/** Pause between chunks of a long refresh so the UI keeps handling touches (#210). */
+function yieldToUI(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 function requireAccess(calendar: CalDAVCalendar, write = false): void {
   if (!calendar.isTaskList || !(write ? calendar.canWrite : calendar.canRead)) {
@@ -184,6 +190,9 @@ async function loadTaskBodies(
 
   let useGet = false;
   for (let i = 0; i < needed.length; i += BATCH_SIZE) {
+    // Yield between batches so parsing and downloads never monopolise the
+    // JS thread while the list is on screen (#210).
+    if (i > 0) await yieldToUI();
     const batch = needed.slice(i, i + BATCH_SIZE);
     const expected = new Map(batch.map(({ url, etag }) => [url, etag]));
     if (!useGet) {
@@ -214,22 +223,34 @@ async function loadTaskBodies(
         useGet = true;
       }
     }
-    for (const { url, etag } of batch) {
-      try {
-        const item = await readTask(credentials, calendar, url, deps);
-        if (etag && item.etag !== etag) changedDuringRefresh();
-        fresh.set(url, item);
-      } catch (error) {
-        if (error instanceof CalDAVError && ['not_found', 'forbidden'].includes(error.code))
-          changedDuringRefresh();
-        throw error;
-      }
+    // GET fallback: a few parallel requests per batch are far faster than a
+    // serial loop, and each still verifies its own revision.
+    for (let j = 0; j < batch.length; j += GET_CONCURRENCY) {
+      const chunk = batch.slice(j, j + GET_CONCURRENCY);
+      await Promise.all(
+        chunk.map(async ({ url, etag }) => {
+          try {
+            const item = await readTask(credentials, calendar, url, deps);
+            if (etag && item.etag !== etag) changedDuringRefresh();
+            fresh.set(url, item);
+          } catch (error) {
+            if (error instanceof CalDAVError && ['not_found', 'forbidden'].includes(error.code))
+              changedDuringRefresh();
+            throw error;
+          }
+        }),
+      );
     }
   }
   return inventory.map(({ url }) => fresh.get(url)!);
 }
 
-/** Load a complete snapshot. Never use an inventory ETag for a separately read body. */
+/**
+ * Load a complete snapshot for on-screen refreshes. Never use an inventory
+ * ETag for a separately read body. Bodies arrive through bounded, yielding
+ * batches: a single report carrying every body parsed in one synchronous
+ * block and froze the UI on large lists (#210).
+ */
 export async function listTasks(
   credentials: CalDAVCredentials,
   calendar: CalDAVCalendar,
@@ -237,20 +258,34 @@ export async function listTasks(
   previous: readonly SavedTask[] | null = null,
 ): Promise<DavTask[]> {
   requireAccess(calendar);
-  if (previous === null) {
-    try {
-      const full = await taskReport(credentials, calendar, deps, taskQuery(true), true, '1');
-      if (full.every(({ source }) => source !== null)) {
-        return full.map(({ url, etag, source }) => fromBody(url, etag, source!));
-      }
-      if (full.some(({ source }) => source !== null))
-        throw new CalDAVError('server_error', 'The full task report was incomplete.');
-    } catch (error) {
-      if (!canFallBack(error)) throw error;
+  const inventory = await taskReport(credentials, calendar, deps, taskQuery(false), false, '1');
+  await yieldToUI();
+  return loadTaskBodies(credentials, calendar, deps, inventory, previous);
+}
+
+/**
+ * Authoritative full-list read in one report, for mutation pre-flight checks
+ * that need every body at once. Keeps its chunked fallback for servers that
+ * reject the oversized full query.
+ */
+export async function snapshotTasks(
+  credentials: CalDAVCredentials,
+  calendar: CalDAVCalendar,
+  deps: TaskReadDeps = {},
+): Promise<DavTask[]> {
+  requireAccess(calendar);
+  try {
+    const full = await taskReport(credentials, calendar, deps, taskQuery(true), true, '1');
+    if (full.every(({ source }) => source !== null)) {
+      return full.map(({ url, etag, source }) => fromBody(url, etag, source!));
     }
+    if (full.some(({ source }) => source !== null))
+      throw new CalDAVError('server_error', 'The full task report was incomplete.');
+  } catch (error) {
+    if (!canFallBack(error)) throw error;
   }
   const inventory = await taskReport(credentials, calendar, deps, taskQuery(false), false, '1');
-  return loadTaskBodies(credentials, calendar, deps, inventory, previous);
+  return loadTaskBodies(credentials, calendar, deps, inventory, null);
 }
 
 async function taskSyncChanges(
@@ -498,7 +533,7 @@ async function deletePreparedTask(
   const url = taskUrl(calendar, deletion.taskUrl);
   const etag = strongEtag(deletion.baseEtag);
   assertSingleTask(deletion.payload);
-  const tasks = await listTasks(credentials, calendar, deps);
+  const tasks = await snapshotTasks(credentials, calendar, deps);
   if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Sync was interrupted.');
   const current = tasks.find((item) => item.url === url);
   // Only an authoritative snapshot of a still-accessible list proves absence.
@@ -566,7 +601,7 @@ async function taskSnapshot(
   const url = taskUrl(calendar, task.url);
   const etag = strongEtag(task.etag);
   assertSingleTask(task.resource.serialize());
-  const tasks = await listTasks(credentials, calendar, deps);
+  const tasks = await snapshotTasks(credentials, calendar, deps);
   const current = tasks.find((item) => item.url === url);
   if (!current || current.etag !== etag) {
     throw new CalDAVError('conflict', 'The task has changed. Refresh and try again.');
@@ -753,10 +788,10 @@ async function applyTaskMove(
   replay = false,
 ) {
   const { taskUrl: url, baseEtag: etag, destinationTaskUrl: newUrl } = move;
-  const tasks = await listTasks(credentials, source, deps);
+  const tasks = await snapshotTasks(credentials, source, deps);
   const current = tasks.find((item) => item.url === url);
   if (!current && replay) {
-    const destinationTasks = await listTasks(credentials, destination, deps);
+    const destinationTasks = await snapshotTasks(credentials, destination, deps);
     if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Sync was interrupted.');
     const confirmed = destinationTasks.some(
       (item) => item.url === newUrl && item.resource.serialize() === move.payload,
@@ -780,7 +815,7 @@ async function applyTaskMove(
       'This task has relationships. Unlink them before moving it.',
     );
   }
-  const destinationTasks = await listTasks(credentials, destination, deps);
+  const destinationTasks = await snapshotTasks(credentials, destination, deps);
   if (destinationTasks.some((item) => item.url === newUrl || taskUids(item).includes(uid))) {
     throw new CalDAVError('conflict', 'A task already occupies this destination.');
   }

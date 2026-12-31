@@ -7,6 +7,7 @@ import {
   readTask,
   refreshTaskSnapshot,
   setTaskParent,
+  snapshotTasks,
   updateTask,
   type SavedTask,
   type TaskSnapshot,
@@ -392,7 +393,7 @@ describe('task downloads', () => {
     const fetchImpl = jest.fn().mockResolvedValueOnce(multistatus(entry(href, '"one"', source)));
     await expect(listTasks(credentials, calendar, { fetchImpl })).rejects.toMatchObject({
       code: 'bad_request',
-      message: `Task URL must identify an item directly in this list. [DAV-FULL-${reason}]`,
+      message: `Task URL must identify an item directly in this list. [DAV-INDEX-${reason}]`,
     });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
@@ -419,23 +420,27 @@ describe('task downloads', () => {
     const canonicalHref = '/calendars/user/testm%C3%BCll/t%C3%A4sk.ics';
     const fetchImpl = jest
       .fn()
+      // Cold load: inventory, then a multiget batch.
+      .mockResolvedValueOnce(multistatus(entry(href, '"one"')))
       .mockResolvedValueOnce(multistatus(entry(href, '"one"', source)))
+      // Changed revision: inventory reports the new revision, multiget refetches.
       .mockResolvedValueOnce(multistatus(entry(canonicalHref, '"two"')))
       .mockResolvedValueOnce(multistatus(entry(href, '"two"', source)))
+      // Unchanged revision: the inventory alone revalidates the saved body.
       .mockResolvedValueOnce(multistatus(entry(href, '"two"')));
     const [cold] = await listTasks(credentials, accented, { fetchImpl });
     expect(cold.url).toBe(`${credentials.serverUrl}${canonicalHref}`);
     const [changed] = await listTasks(credentials, accented, { fetchImpl }, [
       { ...cold, etag: null, syncRevision: cold.etag },
     ]);
-    expect(fetchImpl.mock.calls[2][1].body).toContain(`<D:href>${canonicalHref}</D:href>`);
+    expect(fetchImpl.mock.calls[3][1].body).toContain(`<D:href>${canonicalHref}</D:href>`);
     expect(changed.url).toBe(cold.url);
     expect(changed.etag).toBe('"two"');
     const [unchanged] = await listTasks(credentials, accented, { fetchImpl }, [
       { ...changed, etag: null, syncRevision: changed.etag },
     ]);
     expect(unchanged.resource).toBe(changed.resource);
-    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(fetchImpl).toHaveBeenCalledTimes(5);
   });
 
   it('rejects duplicate report entries that differ only in hex case', async () => {
@@ -453,7 +458,7 @@ describe('task downloads', () => {
   const saved = { ...task, etag: null, syncRevision: task.etag };
   const second = `${calendar.url}second&new.ics`;
 
-  it('downloads 100 full VTODO resources and their revisions in one REPORT', async () => {
+  it('downloads 100 full VTODO resources in bounded multiget batches', async () => {
     const recurring = source
       .replace('BEGIN:VTODO', 'BEGIN:VTIMEZONE\r\nTZID:Custom/Zone\r\nEND:VTIMEZONE\r\nBEGIN:VTODO')
       .replace(
@@ -461,31 +466,30 @@ describe('task downloads', () => {
         'DTSTART;TZID=Custom/Zone:20261125T103000\r\nRRULE:FREQ=DAILY',
       )
       .replace('X-UNKNOWN:keep', 'X-UNKNOWN:&amp; &#13; <keep>\r\n folded');
+    const hrefs = Array.from({ length: 100 }, (_, i) => `/calendars/user/tasks/${i}.ics`);
+    const body = (i: number) => recurring.replace('UID:task', `UID:task-${i}`);
     const fetchImpl = jest
       .fn()
+      // The cold read starts from an ETag-only inventory ...
+      .mockResolvedValueOnce(multistatus(...hrefs.map((href) => entry(href, '"one"'))))
+      // ... then downloads the bodies in bounded batches (#210).
       .mockResolvedValueOnce(
-        multistatus(
-          ...Array.from({ length: 100 }, (_, i) =>
-            entry(
-              `/calendars/user/tasks/${i}.ics`,
-              '"one"',
-              recurring.replace('UID:task', `UID:task-${i}`),
-            ),
-          ),
-        ),
+        multistatus(...hrefs.slice(0, 50).map((href, i) => entry(href, '"one"', body(i)))),
+      )
+      .mockResolvedValueOnce(
+        multistatus(...hrefs.slice(50).map((href, i) => entry(href, '"one"', body(i + 50)))),
       );
     const items = await listTasks(credentials, calendar, { fetchImpl });
     expect(items).toHaveLength(100);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(fetchImpl).toHaveBeenCalledWith(
-      calendar.url,
-      expect.objectContaining({
-        method: 'REPORT',
-        body: expect.stringMatching(/<C:calendar-data\/>.*name="VTODO"/s),
-      }),
-    );
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl.mock.calls[0][1].body).toContain('<C:calendar-query');
+    expect(fetchImpl.mock.calls[0][1].body).not.toContain('<C:calendar-data/>');
+    expect(fetchImpl.mock.calls[1][1].body).toContain('<C:calendar-multiget');
+    expect(fetchImpl.mock.calls[1][1].body.match(/<D:href>/g)).toHaveLength(50);
+    expect(fetchImpl.mock.calls[2][1].body.match(/<D:href>/g)).toHaveLength(50);
     expect(items[0].etag).toBe('"one"');
-    expect(items[0].resource.serialize()).toBe(recurring.replace('UID:task', 'UID:task-0'));
+    expect(items[0].resource.serialize()).toBe(body(0));
+    expect(items[99].resource.serialize()).toBe(body(99));
   });
 
   it('revalidates a saved body without downloading it', async () => {
@@ -502,6 +506,7 @@ describe('task downloads', () => {
     const body = source.replace(/\r\n/g, '\n').replace('keep  ', 'keep &#13;\n folded  ');
     const fetchImpl = jest
       .fn()
+      .mockResolvedValueOnce(multistatus(entry(url, '"one"')))
       .mockResolvedValueOnce(
         multistatus(
           `<d:response><d:href>${url}</d:href>${propstat(
@@ -593,7 +598,7 @@ describe('task downloads', () => {
         multistatus(...hrefs.slice(0, 50).map((href) => entry(href, '"one"', source))),
       )
       .mockResolvedValueOnce(multistatus(entry(hrefs[50], '"one"', source)));
-    expect(await listTasks(credentials, calendar, { fetchImpl })).toHaveLength(51);
+    expect(await snapshotTasks(credentials, calendar, { fetchImpl })).toHaveLength(51);
     expect(fetchImpl).toHaveBeenCalledTimes(4);
     expect(fetchImpl.mock.calls[2][1].body.match(/<D:href>/g)).toHaveLength(50);
     expect(fetchImpl.mock.calls[3][1].body.match(/<D:href>/g)).toHaveLength(1);
@@ -606,14 +611,45 @@ describe('task downloads', () => {
       );
     const fetchImpl = jest
       .fn()
-      .mockResolvedValueOnce(unsupported())
       .mockResolvedValueOnce(multistatus(entry(url, '"one"')))
       .mockResolvedValueOnce(unsupported())
       .mockResolvedValueOnce(new Response(source, { headers: { ETag: '"one"' } }));
     const [item] = await listTasks(credentials, calendar, { fetchImpl });
-    expect(fetchImpl).toHaveBeenNthCalledWith(4, url, expect.objectContaining({ method: 'GET' }));
+    expect(fetchImpl).toHaveBeenNthCalledWith(3, url, expect.objectContaining({ method: 'GET' }));
     expect(item.etag).toBe('"one"');
     expect(item.resource.serialize()).toBe(source);
+  });
+
+  it('fetches GET fallbacks with bounded concurrency', async () => {
+    const hrefs = Array.from({ length: 7 }, (_, i) => `${calendar.url}t${i}.ics`);
+    const noData = (href: string) =>
+      `<d:response><d:href>${href}</d:href>${propstat('<d:getetag>"one"</d:getetag>')}${propstat('<c:calendar-data/>', '404 Not Found')}</d:response>`;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchImpl = jest.fn(async (input: unknown, init?: RequestInit) => {
+      const target = String(input);
+      if (init?.method === 'GET') {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        inFlight -= 1;
+        const href = hrefs.find((candidate) => target.endsWith(candidate))!;
+        return new Response(source.replace('UID:task', `UID:task-${hrefs.indexOf(href)}`), {
+          headers: { ETag: '"one"' },
+        });
+      }
+      return String(init?.body).includes('<C:calendar-multiget')
+        ? multistatus(...hrefs.map(noData))
+        : multistatus(...hrefs.map((href) => entry(href, '"one"')));
+    });
+    const items = await listTasks(credentials, calendar, { fetchImpl });
+    expect(items).toHaveLength(7);
+    expect(items.map(({ resource }) => resource.occurrences[0].uid)).toEqual(
+      hrefs.map((_, i) => `task-${i}`),
+    );
+    // The GET pool overlaps requests but never exceeds its bounded width.
+    expect(maxInFlight).toBe(5);
+    expect(fetchImpl.mock.calls.filter(([, init]) => init?.method === 'GET')).toHaveLength(7);
   });
 
   it.each([

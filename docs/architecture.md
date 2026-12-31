@@ -518,24 +518,34 @@ cannot authorize direct server writes. Explicit authorization failures
 hide saved server data. Storage failure falls back to network loading.
 Smart views do not persist their own snapshots.
 
-### Batched and incremental task refresh (Phase 3.3, #67 and #176)
+### Batched and incremental task refresh (Phase 3.3, #67, #176, and #210)
 
-The full-read path asks for calendar data and ETags in one
-`calendar-query` REPORT. With a saved snapshot, an ETag-only inventory
-revalidates bodies with matching strong ETags. New, changed, or unversioned
-resources are downloaded in `calendar-multiget` batches of up to 50. When a
-server explicitly rejects or limits a bulk operation, the client falls back
-to an inventory, smaller batches, or per-resource GETs as appropriate.
+Screen loads always start with an ETag-only `calendar-query` inventory. A
+saved snapshot revalidates bodies with matching strong ETags, and new,
+changed, or unversioned resources are downloaded in `calendar-multiget`
+batches of up to 50. The client yields to the UI between batches so parsing
+and downloads never monopolise the JS thread (#210). When a server
+explicitly rejects or limits a bulk operation, the client falls back to
+per-resource GETs in a small parallel pool, or smaller batches, as
+appropriate. Mutation pre-flight checks (deletion, parent links, moves)
+still request calendar data and ETags in one complete `calendar-query`
+REPORT, with the same inventory fallback for oversized queries.
 
 Only a complete successful refresh can replace the snapshot and apply
 removals. Malformed XML, failed report entries, missing batch responses,
 and revisions that change between requests fail the refresh. Saved rows
-stay visible and read-only while refreshing or after a transient failure.
-Stored revisions are used only for comparison; only a server-verified
-revision becomes a write precondition. REPORT text keeps the full
-iCalendar content without trimming or reserializing it, although XML
-normalizes literal line endings. Smart views benefit from bulk reads but
-do not yet persist their own snapshots.
+stay visible while refreshing or after a transient failure, and a
+read-only refresh keeps the list interactive: rows, quick add, and
+navigation stay available, sync progress shows as a header spinner without
+shifting the layout, and a user action takes over an in-flight background
+refresh and re-reads the list after the action completes, so writes and
+refreshes always reconcile (#210). Rows turn read-only against the server
+only while offline staleness persists with no refresh running; writes in
+that state queue locally. Stored revisions are used only for comparison;
+only a server-verified revision becomes a write precondition. REPORT text
+keeps the full iCalendar content without trimming or reserializing it,
+although XML normalizes literal line endings. Smart views benefit from bulk
+reads but do not yet persist their own snapshots.
 
 For calendars advertising only `VTODO`, the task screen and foreground
 startup pass can use a `sync-collection` REPORT. With a saved token it

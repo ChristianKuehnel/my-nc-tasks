@@ -354,6 +354,58 @@ it('shows sync progress in the header instead of shifting the list while syncing
   expect(screen.queryByText('Working…')).toBeNull();
 });
 
+it('processes a completion tap during a background refresh and re-reads the list after it', async () => {
+  const completedItem = {
+    ...item,
+    etag: '"2"',
+    resource: parseVTodoResource(
+      item.resource.serialize().replace('END:VTODO', 'STATUS:COMPLETED\r\nEND:VTODO'),
+    ),
+  };
+  let hungSignal: AbortSignal | undefined;
+  jest
+    .mocked(service.refreshTaskSnapshot)
+    // Initial load.
+    .mockResolvedValueOnce({ tasks: [item], syncToken: 'https://example.test/first' })
+    // The automatic-sync refresh hangs until the tap takes it over (#210).
+    .mockImplementationOnce((_account, _list, deps) => {
+      hungSignal = deps?.signal;
+      return new Promise<never>(() => undefined);
+    })
+    // The takeover re-reads the list after the write.
+    .mockResolvedValue({ tasks: [completedItem], syncToken: 'https://example.test/after' });
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  const circle = await screen.findByRole('checkbox', { name: 'Complete Buy milk', checked: false });
+
+  const notify = jest.mocked(subscribeAutomaticTaskSync).mock.calls[0][1];
+  await act(async () => notify({ status: 'complete', applied: 0, refreshList: true }));
+  await waitFor(() => expect(service.refreshTaskSnapshot).toHaveBeenCalledTimes(2));
+  // The refresh shows its progress in the header and keeps the list usable.
+  expect(screen.getByRole('progressbar', { name: 'Syncing tasks' })).toBeOnTheScreen();
+  expect(screen.queryByText('Showing saved tasks')).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText('New task title'), 'Buy tea');
+  expect(screen.getByRole('button', { name: 'Add task' })).toBeEnabled();
+
+  // The tap is not swallowed: it takes over the refresh instead (#210).
+  await act(async () => {
+    await fireEvent.press(circle);
+  });
+  expect(service.updateTask).toHaveBeenCalledWith(
+    session,
+    calendar,
+    item,
+    { completed: true, at: expect.any(Date) },
+    undefined,
+  );
+  await waitFor(() => expect(hungSignal?.aborted).toBe(true));
+  // The write and the refresh reconcile: the list re-reads and shows the result.
+  expect(service.refreshTaskSnapshot).toHaveBeenCalledTimes(3);
+  expect(
+    await screen.findByRole('button', { name: 'Completed tasks (1)', expanded: false }),
+  ).toBeOnTheScreen();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+});
+
 it('reconciles from the complete server list and uses the prior snapshot for missing tasks', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   const completed = {

@@ -270,7 +270,11 @@ export function TasksScreen({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [title, setTitle] = useState('');
   const quickAddRef = useRef<TextInputInstance | null>(null);
-  const [busy, setBusy] = useState(!selected);
+  // busy = a user-triggered operation (run()) is in flight; refreshing = a
+  // read-only list refresh (initial load or automatic sync) is in flight.
+  // Only busy blocks interactions; refreshing keeps the UI fully usable (#210).
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(!selected);
   const [notice, setNotice] = useState<TaskNotice | null>(null);
   const [reminderCleanupFailed, setReminderCleanupFailed] = useState(false);
   const [stale, setStale] = useState(!selected);
@@ -280,6 +284,8 @@ export function TasksScreen({
   const [queueRevision, setQueueRevision] = useState(0);
   const [listRevision, setListRevision] = useState(0);
   const pending = useRef(false);
+  // The in-flight read-only refresh, so a user action can take it over (#210).
+  const refreshController = useRef<AbortController | null>(null);
   const autoUpdate = useRef<boolean | null>(null);
   const reloadQueueAfterRefresh = useRef(false);
   const accept = useCallback(
@@ -333,7 +339,7 @@ export function TasksScreen({
     if (refresh) {
       reloadQueueAfterRefresh.current = true;
       setStale(true);
-      setBusy(true);
+      setRefreshing(true);
       setListRevision((revision) => revision + 1);
     } else {
       setQueueRevision((revision) => revision + 1);
@@ -353,6 +359,9 @@ export function TasksScreen({
   useEffect(() => {
     if (selected) return;
     const controller = new AbortController();
+    refreshController.current = controller;
+    // Mount starts with refreshing=true for lists, and every later re-run is
+    // driven by applyAutoUpdate(), which sets refreshing beforehand.
     let active = true;
     const cached = calendar.canRead
       ? readCache.readTaskSnapshot(session, calendar.url).then((snapshot) => {
@@ -376,17 +385,22 @@ export function TasksScreen({
         }
       })
       .catch((err: unknown) => {
-        if (active) {
-          if (isAccessError(err)) setTaskSnapshot(null);
-          setNotice(taskFailure(err, true));
-        }
+        // A takeover by a user action (#210) owns the UI now and reports its
+        // own outcome; the abandoned refresh must not surface an error.
+        if (!active || controller.signal.aborted) return;
+        if (isAccessError(err)) setTaskSnapshot(null);
+        setNotice(taskFailure(err, true));
       })
       .finally(() => {
-        if (active) setBusy(false);
+        if (active && refreshController.current === controller) {
+          refreshController.current = null;
+          setRefreshing(false);
+        }
       });
     return () => {
       active = false;
       controller.abort();
+      if (refreshController.current === controller) refreshController.current = null;
     };
   }, [accept, calendar, listRevision, options, selected, session]);
 
@@ -399,15 +413,20 @@ export function TasksScreen({
   async function run(write?: () => Promise<unknown>, afterWrite?: () => void, local = false) {
     if (
       pending.current ||
-      busy ||
-      (write && !local && (stale || !calendar.canWrite || edits === null))
+      (write && !local && ((stale && !refreshing) || !calendar.canWrite || edits === null))
     )
       return;
+    // A user action during a read-only refresh takes it over: abort the
+    // background refresh and re-read the list after this run completes, so
+    // taps never get silently swallowed while syncing (#210).
+    const takeover = refreshController.current;
+    refreshController.current = null;
+    takeover?.abort();
     pending.current = true;
     setBusy(true);
     setNotice(null);
     let saved = false;
-    let refreshing = false;
+    let didRefresh = false;
     try {
       if (write) {
         const result = await write();
@@ -421,7 +440,7 @@ export function TasksScreen({
         onEditorRefresh?.();
         onBack();
       } else {
-        refreshing = true;
+        didRefresh = true;
         setStale(true);
         const previous: TaskSnapshot<SavedTask> | null = taskSnapshot && {
           ...taskSnapshot,
@@ -438,15 +457,22 @@ export function TasksScreen({
     } catch (err) {
       setStale(true);
       if (isAccessError(err)) setTaskSnapshot(null);
-      setNotice(taskFailure(err, refreshing, saved));
+      setNotice(taskFailure(err, didRefresh, saved));
     } finally {
       pending.current = false;
       setBusy(false);
+      // A takeover cleared the background refresh's ownership; this run owns
+      // the list state now, including its own post-write refresh.
+      setRefreshing(false);
       applyAutoUpdate();
     }
   }
 
-  const canWrite = calendar.canWrite && !stale;
+  // Offline staleness (no refresh running) keeps routing writes to the local
+  // queue, but a read-only refresh must not strip row affordances or block
+  // user actions: writes carry conditional revisions and the refresh is
+  // aborted when an action takes over (#210).
+  const canWrite = calendar.canWrite && (!stale || refreshing);
   const knownWritable = calendar.canWrite || calendar.cachedCanWrite === true;
 
   async function removeFinishedReminder(taskUrl: string) {
@@ -939,6 +965,9 @@ export function TasksScreen({
               : undefined
           }
           name={name}
+          /* Only a user operation in flight disables rows; a read-only refresh
+             keeps them tappable, and a run() list refresh keeps “open” safe
+             because opening does not go through run() (#210). */
           busy={busy && !stale}
           completed={isCompleted(item)}
           onOpen={() => {
@@ -1004,18 +1033,24 @@ export function TasksScreen({
               <TaskIconButton
                 icon="refresh"
                 label="Refresh tasks"
-                disabled={busy}
-                busy={busy}
+                disabled={busy || refreshing}
+                busy={busy || refreshing}
                 onPress={() => void run()}
               />
             </View>
           )}
           {!knownWritable && <Text style={{ color: colors.muted }}>Read-only list</Text>}
-          {/* Gated with !busy: the sync progress spinner lives in the header, and this line
-              must not flash while a refresh is in flight (#210). */}
-          {!selected && stale && !busy && tasks !== null && notice?.kind !== 'warning' && (
-            <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
-          )}
+          {/* Gated with !busy/!refreshing: the sync progress spinner lives in
+              the header, and this line must not flash while a refresh is in
+              flight (#210). */}
+          {!selected &&
+            stale &&
+            !busy &&
+            !refreshing &&
+            tasks !== null &&
+            notice?.kind !== 'warning' && (
+              <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
+            )}
           {notice && <Notice notice={notice} hasSnapshot={tasks !== null} />}
           {reminderCleanupFailed && (
             <Notice
