@@ -1,6 +1,7 @@
 import { randomUUID } from 'expo-crypto';
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   PanResponder,
@@ -89,17 +90,24 @@ function TaskRow({
   const expanded =
     (canDelete && (menu === 'all' || menu === 'delete')) ||
     (canOrganize && (menu === 'all' || menu === 'hierarchy'));
-  const swipe = PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (_, { dx, dy, moveX }) =>
-      !busy &&
-      Math.abs(dx) > 24 &&
-      Math.abs(dx) > 2 * Math.abs(dy) &&
-      (dx > 0 ? moveX - dx > 24 && (canOrganize || expanded) : canDelete || expanded),
-    onPanResponderRelease: (_, { dx }) => {
-      if (dx < -44) setMenu(canDelete ? 'delete' : null);
-      if (dx > 44) setMenu(canOrganize ? 'hierarchy' : null);
-    },
-  });
+  // PanResponder.create is expensive; recreating it for every row on every
+  // render made large lists sluggish (#210). The gesture config only depends
+  // on these rarely changing values, so reuse it across renders.
+  const swipe = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponderCapture: (_, { dx, dy, moveX }) =>
+          !busy &&
+          Math.abs(dx) > 24 &&
+          Math.abs(dx) > 2 * Math.abs(dy) &&
+          (dx > 0 ? moveX - dx > 24 && (canOrganize || expanded) : canDelete || expanded),
+        onPanResponderRelease: (_, { dx }) => {
+          if (dx < -44) setMenu(canDelete ? 'delete' : null);
+          if (dx > 44) setMenu(canOrganize ? 'hierarchy' : null);
+        },
+      }),
+    [busy, canDelete, canOrganize, expanded],
+  );
   return (
     <View
       {...swipe.panHandlers}
@@ -244,7 +252,24 @@ const sectionStyles = StyleSheet.create({
   },
 });
 
+const revealStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 8,
+  },
+});
+
 type TaskNotice = { kind: 'warning' | 'error'; text: string };
+
+/**
+ * Rows beyond the first batch are revealed in later passes so a tap on a
+ * large list paints immediately and the spinner can run while the rest
+ * fills in (#210). A synchronous freeze cannot animate a spinner at all.
+ */
+const REVEAL_BATCH = 100;
 
 export function TasksScreen({
   session,
@@ -268,6 +293,15 @@ export function TasksScreen({
   const tasks = taskSnapshot?.tasks ?? null;
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  // Revealed batches restart for each structural change (subtree or
+  // completed-section toggle), so the paint right after a toggle never shows
+  // the stale, larger batch and a huge expansion fills in from batch one
+  // while the spinner runs (#210).
+  const [reveal, setReveal] = useState(() => ({
+    collapsed,
+    expanded: completedExpanded,
+    batches: 1,
+  }));
   const [title, setTitle] = useState('');
   const quickAddRef = useRef<TextInputInstance | null>(null);
   // busy = a user-triggered operation (run()) is in flight; refreshing = a
@@ -1009,6 +1043,28 @@ export function TasksScreen({
     );
   }
 
+  // Progressive reveal (#210): only the first revealedCount rows are mounted;
+  // later passes add more batches until the visible set is complete.
+  const rowsToShow = openRows.length + (completedExpanded ? completedRows.length : 0);
+  const structureChanged = reveal.collapsed !== collapsed || reveal.expanded !== completedExpanded;
+  const revealedCount = Math.min(
+    rowsToShow,
+    (structureChanged ? 1 : reveal.batches) * REVEAL_BATCH,
+  );
+  useEffect(() => {
+    if (revealedCount >= rowsToShow) return;
+    const timer = setTimeout(
+      () =>
+        setReveal({
+          collapsed,
+          expanded: completedExpanded,
+          batches: (structureChanged ? 1 : reveal.batches) + 1,
+        }),
+      0,
+    );
+    return () => clearTimeout(timer);
+  }, [revealedCount, rowsToShow, structureChanged, collapsed, completedExpanded, reveal.batches]);
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.groupBackground }}>
       <KeyboardAvoidingView
@@ -1210,7 +1266,7 @@ export function TasksScreen({
               {tasks !== null && visibleTasks.length === 0 && (
                 <Text style={{ color: colors.muted }}>No tasks yet.</Text>
               )}
-              {!!openRows.length && <Group>{openRows}</Group>}
+              {!!openRows.length && <Group>{openRows.slice(0, revealedCount)}</Group>}
               {completedCount > 0 && (
                 <>
                   {openRows.length === 0 && (
@@ -1232,9 +1288,21 @@ export function TasksScreen({
                       </Text>
                       <Text style={{ color: colors.muted }}>{completedExpanded ? '⌃' : '⌄'}</Text>
                     </Pressable>
-                    {completedExpanded && completedRows}
+                    {completedExpanded &&
+                      completedRows.slice(0, Math.max(0, revealedCount - openRows.length))}
                   </Group>
                 </>
+              )}
+              {revealedCount < rowsToShow && (
+                <View
+                  style={revealStyles.row}
+                  accessible
+                  accessibilityRole="progressbar"
+                  accessibilityLabel="Showing more tasks"
+                >
+                  <ActivityIndicator size="small" color={colors.tint} />
+                  <Text style={{ color: colors.muted, fontSize: 13 }}>Showing more tasks…</Text>
+                </View>
               )}
             </>
           )}

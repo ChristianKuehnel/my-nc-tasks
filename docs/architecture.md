@@ -528,7 +528,11 @@ and downloads never monopolise the JS thread (#210). Screen batches also
 precompute the recurrence capability each row derives from its body, once
 per parsed resource; list re-renders read the cached value instead of
 re-parsing task bodies, which previously froze the UI for seconds on large
-lists (#210). When a server
+lists (#210). The task screen also reveals rows in batches of 100 across
+animation frames, with a “Showing more tasks” progress indicator, so taps
+on large lists (or an expanded completed section) paint immediately while
+the remaining rows mount between yields; each row reuses its swipe gesture
+responder across renders (#210). When a server
 explicitly rejects or limits a bulk operation, the client falls back to
 per-resource GETs in a small parallel pool, or smaller batches, as
 appropriate. Mutation pre-flight checks (deletion, parent links, moves)
