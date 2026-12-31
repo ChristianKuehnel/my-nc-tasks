@@ -26,7 +26,7 @@ import {
   listTasks,
   refreshTaskSnapshot,
   moveTask,
-  readTaskRecurrence,
+  taskRecurrenceOf,
   setTaskParent,
   updateTask,
   updateTaskRecurrence,
@@ -908,7 +908,8 @@ export function TasksScreen({
       }
     }
     const name = entry.summary || 'Untitled task';
-    const recurrence = readTaskRecurrence(item.resource.serialize());
+    // Cached per resource: the render pass must never re-parse task bodies (#210).
+    const recurrence = taskRecurrenceOf(item.resource);
     const revision = comparisonRevision(item);
     const mutable =
       edits !== null &&

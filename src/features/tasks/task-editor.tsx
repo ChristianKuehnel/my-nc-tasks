@@ -4,7 +4,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { Group, GroupDivider, GroupRow, GroupSheet } from '@/components/grouped-controls';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
 import {
-  readTaskRecurrence,
+  taskRecurrenceOf,
   type DavTask,
   type SimpleTaskRecurrence,
   type TaskMetadataChange,
@@ -75,7 +75,7 @@ export function TaskEditor({
   const entry =
     task.resource.occurrences.find(({ recurrenceId }) => recurrenceId === null) ??
     task.resource.occurrences[0];
-  const recurrence = readTaskRecurrence(task.resource.serialize());
+  const recurrence = taskRecurrenceOf(task.resource);
   const needsRepeatStart = recurrence.kind === 'none' && recurrence.needsStart;
   const editable = writable && (recurrence.kind === 'none' || recurrence.kind === 'unavailable');
   const [summary, setSummary] = useState(entry.summary ?? '');

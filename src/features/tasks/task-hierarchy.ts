@@ -1,8 +1,8 @@
-import { readTaskRecurrence, type DavTask } from '@/services/caldav';
+import { taskRecurrenceOf, type DavTask } from '@/services/caldav';
 import { taskEntry } from './smart-views';
 
 export function supportsParentLink(task: DavTask): boolean {
-  const { kind } = readTaskRecurrence(task.resource.serialize());
+  const { kind } = taskRecurrenceOf(task.resource);
   return kind === 'none' || kind === 'unavailable';
 }
 

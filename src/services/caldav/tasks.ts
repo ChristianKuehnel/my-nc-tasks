@@ -8,6 +8,7 @@ import {
   editTaskRecurrence,
   editTaskParent,
   parseVTodoResource,
+  taskRecurrenceOf,
   type BasicTaskChange,
   type SimpleTaskRecurrence,
   type TaskTime,
@@ -178,6 +179,8 @@ async function loadTaskBodies(
   deps: TaskReadDeps,
   inventory: { url: string; etag: string | null }[],
   previous: readonly SavedTask[] | null,
+  /** Screen loads pre-warm the render-time recurrence cache in these batches. */
+  warmRecurrence = false,
 ): Promise<DavTask[]> {
   const saved = new Map(previous?.map((item) => [item.url, item]));
   const fresh = new Map<string, DavTask>();
@@ -189,10 +192,17 @@ async function loadTaskBodies(
   });
 
   let useGet = false;
+  const warm = () => {
+    // Derived recurrence values are read by every render pass; computing
+    // them here spreads the parse work across these yield points instead
+    // of the first render after the load (#210).
+    for (const { resource } of fresh.values()) taskRecurrenceOf(resource);
+  };
   for (let i = 0; i < needed.length; i += BATCH_SIZE) {
     // Yield between batches so parsing and downloads never monopolise the
     // JS thread while the list is on screen (#210).
     if (i > 0) await yieldToUI();
+    if (warmRecurrence) warm();
     const batch = needed.slice(i, i + BATCH_SIZE);
     const expected = new Map(batch.map(({ url, etag }) => [url, etag]));
     if (!useGet) {
@@ -242,6 +252,7 @@ async function loadTaskBodies(
       );
     }
   }
+  if (warmRecurrence) warm();
   return inventory.map(({ url }) => fresh.get(url)!);
 }
 
@@ -260,7 +271,8 @@ export async function listTasks(
   requireAccess(calendar);
   const inventory = await taskReport(credentials, calendar, deps, taskQuery(false), false, '1');
   await yieldToUI();
-  return loadTaskBodies(credentials, calendar, deps, inventory, previous);
+  // Screen load: warm the recurrence cache so the first render never re-parses.
+  return loadTaskBodies(credentials, calendar, deps, inventory, previous, true);
 }
 
 /**
@@ -285,6 +297,7 @@ export async function snapshotTasks(
     if (!canFallBack(error)) throw error;
   }
   const inventory = await taskReport(credentials, calendar, deps, taskQuery(false), false, '1');
+  // Pre-flight reads never render; only the screen paths warm the cache.
   return loadTaskBodies(credentials, calendar, deps, inventory, null);
 }
 
@@ -387,6 +400,8 @@ export async function refreshTaskSnapshot(
         deps,
         inventory,
         previous?.tasks ?? null,
+        // Screen refresh: warm the recurrence cache for the render that follows.
+        true,
       );
       if (deps.signal?.aborted) throw new CalDAVError('cancelled', 'Refresh was interrupted.');
       for (const item of downloaded) tasks.set(item.url, item);

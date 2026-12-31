@@ -524,7 +524,11 @@ Screen loads always start with an ETag-only `calendar-query` inventory. A
 saved snapshot revalidates bodies with matching strong ETags, and new,
 changed, or unversioned resources are downloaded in `calendar-multiget`
 batches of up to 50. The client yields to the UI between batches so parsing
-and downloads never monopolise the JS thread (#210). When a server
+and downloads never monopolise the JS thread (#210). Screen batches also
+precompute the recurrence capability each row derives from its body, once
+per parsed resource; list re-renders read the cached value instead of
+re-parsing task bodies, which previously froze the UI for seconds on large
+lists (#210). When a server
 explicitly rejects or limits a bulk operation, the client falls back to
 per-resource GETs in a small parallel pool, or smaller batches, as
 appropriate. Mutation pre-flight checks (deletion, parent links, moves)
