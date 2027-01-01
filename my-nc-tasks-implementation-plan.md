@@ -1,7 +1,7 @@
 # my-nc-tasks — Implementation Plan and Agent Instructions
 
-- **Status:** Phase 3 in progress; the app runs on a physical iPhone through Expo Go
-- **Status reviewed:** 2026-12-19
+- **Status:** Phase 3 in progress; the app runs on a physical iPhone through Expo Go and as a signed TestFlight build
+- **Status reviewed:** 2027-01-01
 - **Project:** `my-nc-tasks`
 - **License:** Apache License 2.0
 - **Target:** iOS (physical iPhone)
@@ -20,9 +20,9 @@ iPhone or server result applies only to the workflow that was tested.
 | --- | --- | --- |
 | **0 — Bootstrap** | Public repository, PR workflow, pinned Linux tooling, CI, and Expo Go. Hello World and Fast Refresh verified on a physical iPhone on 2026-11-20. EAS build profiles and a smoke workflow are configured. | The native build/install step was waived for the bootstrap gate. A signed build and device install are still required for native distribution. |
 | **1 — Nextcloud basics** | Login Flow v2, MFA and session restore, CalDAV discovery, owned/shared lists, permission-aware mutations, user sharing, and Trash/Restore where supported. Core workflows verified on iPhone and with Nextcloud 35.0.3. | Broader server-version and sharing coverage; see the [compatibility matrix](docs/development.md#phase-1-compatibility-and-verification) for the exact results and limits. |
-| **2 — Tasks and UI** | Task CRUD, metadata and iOS date/time controls, safe repeat-rule editing, same-list subtasks, smart views, sorting, and cross-list moves: individual tasks including offline queueing, plus recoverable moves of complete task groups. | Drag-and-drop, starting group moves offline, and cross-list relationship discovery. Further icon/layout polish is tracked in [#133](https://github.com/ChristianKuehnel/my-nc-tasks/issues/133). |
-| **3 — Offline and reminders** | SQLite snapshots; incremental refresh and invalid-token recovery for task-only lists; cached reads and queued creates, basic edits, completion, reopening and deletion of supported saved tasks; automatic foreground replay with conditional writes and field-level resolution of edit conflicts. Regular lists show local changes without routine sync status. One-time iOS reminders work offline, including foreground banners. | Further resilience tests. Device verification of several merged changes is still pending (below). |
-| **4 — Native iOS and release** | EAS configuration and release instructions exist. CI validates the Expo project and exports an iOS JS bundle. | Signed native build and device install, background-sync implementation and validation, TestFlight, release audit, and App Store submission ([#134](https://github.com/ChristianKuehnel/my-nc-tasks/issues/134)). |
+| **2 — Tasks and UI** | Task CRUD, metadata and iOS date/time controls, safe repeat-rule editing, same-list subtasks, smart views, sorting, and cross-list moves: individual tasks including offline queueing, plus recoverable moves of complete task groups. App icon and launch artwork, dark-mode coverage, and iOS screen polish. | Drag-and-drop, starting group moves offline, and cross-list relationship discovery. Per-list sort options are tracked in [#186](https://github.com/ChristianKuehnel/my-nc-tasks/issues/186) and task search in [#205](https://github.com/ChristianKuehnel/my-nc-tasks/issues/205). |
+| **3 — Offline and reminders** | SQLite snapshots; incremental refresh and invalid-token recovery for task-only lists; cached reads and queued creates, basic edits, completion, reopening and deletion of supported saved tasks; automatic foreground replay with conditional writes and field-level resolution of edit conflicts. Regular lists show local changes without routine sync status. One-time iOS reminders work offline, including foreground banners. The task list stays responsive and layout-stable while syncing, and completion taps apply optimistically. | Further resilience tests. Device verification of several merged changes is still pending (below). |
+| **4 — Native iOS and release** | EAS configuration and release instructions exist. CI validates the Expo project and exports an iOS JS bundle. A signed TestFlight build (version 0.2.0) was verified on a physical iPhone and runs as an open beta; an isolated demo Nextcloud server is provisioned for Apple review. | Background-sync implementation and validation, offline cold-start verification on a standalone build, release audit, and App Store submission ([#134](https://github.com/ChristianKuehnel/my-nc-tasks/issues/134)). |
 
 ### Phase 3 verification and next work
 
@@ -40,9 +40,10 @@ iPhone or server result applies only to the workflow that was tested.
   contains the device test procedures.
 - **Next implementation work:** finish the resilience checks, including
   reconnect conflicts and interrupted replay. Continue UI polish separately.
-- **Native gate:** a signed iPhone build is needed for an offline cold-start
-  test and iOS background execution. Obtain explicit approval and the required
-  Expo/Apple access before signing or using paid resources. No TestFlight or
+- **Native gate:** a signed development build is needed for an offline
+  cold-start test and iOS background execution. Obtain explicit approval and
+  the required Expo/Apple access before signing or using paid resources. The
+  signed TestFlight build (0.2.0) is verified and runs as an open beta; no
   App Store release has been verified.
 
 Siri control is a separate feasibility issue
