@@ -18,13 +18,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/app-icon';
 import { Group, GroupRow } from '@/components/grouped-controls';
 import { useAuthColors } from '@/features/auth/use-auth-colors';
-import { assertSingleTask } from '@/services/caldav/vtodo';
+import { assertSingleTask, editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
 import {
   createTask,
   createSubtask,
   deleteTask,
   discoverCalendars,
   listTasks,
+  readTask,
   refreshTaskSnapshot,
   moveTask,
   taskRecurrenceOf,
@@ -271,6 +272,13 @@ type TaskNotice = { kind: 'warning' | 'error'; text: string };
  */
 const REVEAL_BATCH = 100;
 
+/**
+ * Debounce for the optimistic-completion reconciliation (#219): a short
+ * pause after the last tap folds several parallel writes into a single
+ * server refresh, while the overlay keeps the list showing every tap.
+ */
+export const OPTIMISTIC_RECONCILE_DELAY_MS = 1000;
+
 export function TasksScreen({
   session,
   calendar,
@@ -318,6 +326,17 @@ export function TasksScreen({
   const [queueRevision, setQueueRevision] = useState(0);
   const [listRevision, setListRevision] = useState(0);
   const pending = useRef(false);
+  // Optimistic completion (#219): a tap shows its target state immediately
+  // and the write runs in the background, so rapid taps never land in a dead
+  // window. Entries stay until the debounced reconciliation confirms them.
+  const [optimistic, setOptimistic] = useState<ReadonlyMap<string, boolean>>(new Map());
+  // Per-task write chains keep same-task taps ordered; distinct tasks write
+  // in parallel.
+  const optimisticWrites = useRef(new Map<string, Promise<void>>());
+  const reconcileTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Always the latest reconciliation closure; the timer must not capture a
+  // stale snapshot from an earlier render.
+  const reconcileRef = useRef<() => void>(() => {});
   // The in-flight read-only refresh, so a user action can take it over (#210).
   const refreshController = useRef<AbortController | null>(null);
   const autoUpdate = useRef<boolean | null>(null);
@@ -331,6 +350,19 @@ export function TasksScreen({
     ) => {
       setTaskSnapshot(snapshot);
       setStale(false);
+      setOptimistic((previous) => {
+        if (previous.size === 0) return previous;
+        const next = new Map(previous);
+        for (const [url, target] of previous) {
+          // Keep overlays for writes still in flight; drop them once this
+          // snapshot agrees with the tap (or the task is gone) so the server
+          // truth wins (#219).
+          if (optimisticWrites.current.has(url)) continue;
+          const task = snapshot.tasks.find((candidate) => candidate.url === url);
+          if (task === undefined || taskEntry(task).completed === target) next.delete(url);
+        }
+        return next.size === previous.size ? previous : next;
+      });
       if (reloadQueueAfterRefresh.current) {
         reloadQueueAfterRefresh.current = false;
         setQueueRevision((revision) => revision + 1);
@@ -348,6 +380,17 @@ export function TasksScreen({
       });
     },
     [session, calendar.url],
+  );
+  useEffect(() => {
+    reconcileRef.current = () => {
+      void reconcileOptimisticWrites();
+    };
+  });
+  useEffect(
+    () => () => {
+      if (reconcileTimer.current !== null) clearTimeout(reconcileTimer.current);
+    },
+    [],
   );
   useEffect(() => {
     let active = true;
@@ -667,32 +710,122 @@ export function TasksScreen({
 
   function toggleCompletion(item: DavTask, revision: string, completed: boolean, online: boolean) {
     const change = { completed, at: new Date() };
-    void run(
-      async () => {
-        if (online) {
-          try {
-            await updateTask(session, calendar, item, change, options);
-            if (completed) await removeFinishedReminder(item.url);
-            return;
-          } catch (error) {
-            if (!isConnectionError(error)) throw error;
-            setStale(true);
-            setNotice(taskFailure(error, true));
-          }
-        } else if (notice?.kind === 'warning') {
-          setNotice(notice);
+    // A tap on a task that already carries an unresolved overlay (a write in
+    // flight, or written but not reconciled yet) must re-read the task before
+    // writing: the revision captured at tap time is stale by definition
+    // (#219).
+    const reread = optimistic.has(item.url);
+    // The tap lands immediately: the overlay shows the target state right
+    // away while the write runs in the background, so consecutive taps never
+    // land in a dead window (#219).
+    setOptimistic((previous) => new Map(previous).set(item.url, completed));
+    setNotice(null);
+    const previousWrite = optimisticWrites.current.get(item.url);
+    const current: Promise<void> = (previousWrite ?? Promise.resolve())
+      .catch(() => {
+        // A failed predecessor write must not block this tap.
+      })
+      .then(() => writeCompletion(item, revision, change, completed, online, reread))
+      .finally(() => {
+        if (optimisticWrites.current.get(item.url) === current) {
+          optimisticWrites.current.delete(item.url);
         }
-        await taskEditQueue.enqueue(
-          session,
-          { ...calendar, canWrite: true },
-          { ...item, etag: revision },
-          change,
-        );
-        return showQueuedChange();
-      },
-      undefined,
-      !online,
+      });
+    optimisticWrites.current.set(item.url, current);
+  }
+
+  function revertOptimistic(url: string) {
+    setOptimistic((previous) => {
+      if (!previous.has(url)) return previous;
+      const next = new Map(previous);
+      next.delete(url);
+      return next;
+    });
+  }
+
+  function scheduleOptimisticReconcile() {
+    if (reconcileTimer.current !== null) clearTimeout(reconcileTimer.current);
+    reconcileTimer.current = setTimeout(
+      () => reconcileRef.current(),
+      OPTIMISTIC_RECONCILE_DELAY_MS,
     );
+  }
+
+  async function writeCompletion(
+    item: DavTask,
+    revision: string,
+    change: BasicTaskChange,
+    completed: boolean,
+    online: boolean,
+    reread: boolean,
+  ) {
+    if (online) {
+      try {
+        const target = reread ? await readTask(session, calendar, item.url, options) : item;
+        await updateTask(session, calendar, target, change, options);
+        if (completed) await removeFinishedReminder(item.url);
+        // The overlay stays until the debounced reconciliation confirms it.
+        scheduleOptimisticReconcile();
+        return;
+      } catch (error) {
+        if (!isConnectionError(error)) {
+          // The write was rejected (e.g. a conflicting revision): drop the
+          // overlay, report it, and reconcile so the list shows server truth.
+          revertOptimistic(item.url);
+          setNotice(taskFailure(error, false));
+          scheduleOptimisticReconcile();
+          return;
+        }
+        setNotice(taskFailure(error, true));
+      }
+    } else if (notice?.kind === 'warning') {
+      setNotice(notice);
+    }
+    // Offline or unreachable: the edit queue owns the change; its preview
+    // takes over from the overlay once the queue state has reloaded.
+    await taskEditQueue.enqueue(
+      session,
+      { ...calendar, canWrite: true },
+      { ...item, etag: revision },
+      change,
+    );
+    await showQueuedChange();
+    revertOptimistic(item.url);
+  }
+
+  async function reconcileOptimisticWrites() {
+    reconcileTimer.current = null;
+    // A user action owns the list and refreshes it after its own write.
+    if (pending.current) return;
+    // Nothing left to reconcile: every overlay is confirmed or rolled back.
+    if (optimisticWrites.current.size === 0 && optimistic.size === 0) return;
+    // Take over a hung background refresh so its older snapshot cannot land
+    // after the reconciled one (same pattern as run(), #210).
+    const takeover = refreshController.current;
+    refreshController.current = null;
+    if (takeover) {
+      takeover.abort();
+      // The takeover owned the header's refreshing state; this silent
+      // reconciliation shows no progress, so it must retire the spinner.
+      setRefreshing(false);
+    }
+    const previous: TaskSnapshot<SavedTask> | null = taskSnapshot && {
+      ...taskSnapshot,
+      tasks: taskSnapshot.tasks.map((task) => ({
+        ...task,
+        syncRevision: comparisonRevision(task),
+        etag: null,
+      })),
+    };
+    const startedAt = Date.now();
+    try {
+      const fresh = await refreshTaskSnapshot(session, calendar, options, previous);
+      accept(fresh, previous?.tasks ?? null, startedAt);
+    } catch {
+      // A background reconciliation fails silently; the next action or sync
+      // pass retries, and the overlay keeps the list showing what the user
+      // did in the meantime.
+    }
   }
 
   async function showQueuedChange() {
@@ -894,7 +1027,30 @@ export function TasksScreen({
     const resource = readPendingTaskResource(edit);
     if (resource) previews.set(task.url, { ...task, resource });
   }
-  const displayedTask = (task: DavTask) => previews.get(task.url) ?? task;
+  // Optimistic-completion overlay (#219): tapped tasks display their target
+  // state until the server reconciliation confirms it, so the row moves
+  // sections and re-labels immediately.
+  const optimisticPreviews = useMemo(() => {
+    const map = new Map<string, DavTask>();
+    if (optimistic.size === 0) return map;
+    for (const task of tasks ?? []) {
+      const completed = optimistic.get(task.url);
+      if (completed === undefined) continue;
+      try {
+        map.set(task.url, {
+          ...task,
+          resource: parseVTodoResource(
+            editBasicTask(task.resource.serialize(), { completed, at: new Date(0) }),
+          ),
+        });
+      } catch {
+        // A task that cannot be edited locally keeps its stored state.
+      }
+    }
+    return map;
+  }, [optimistic, tasks]);
+  const displayedTask = (task: DavTask) =>
+    previews.get(task.url) ?? optimisticPreviews.get(task.url) ?? task;
   const savedUrls = new Set(tasks?.map(({ url }) => url));
   const localAdditions = [...editsByTask].flatMap(([url, edit]) => {
     if (edit.conflicted || savedUrls.has(url)) return [];
