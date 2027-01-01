@@ -15,6 +15,12 @@ type StoredTaskSnapshot = {
   startedAt: number;
 };
 
+/**
+ * Tasks serialized per slice before yielding to the event loop, so caching a
+ * several-hundred-task snapshot never blocks the UI in one long frame (#219).
+ */
+const SNAPSHOT_SERIALIZE_CHUNK = 50;
+
 export function createReadCache(open: () => Promise<CacheDatabase>) {
   async function read<T>(account: Account, scope: string): Promise<T | null> {
     try {
@@ -98,29 +104,36 @@ export function createReadCache(open: () => Promise<CacheDatabase>) {
     readTasks: async (account: Account, listUrl: string) =>
       (await readTaskSnapshot(account, listUrl))?.tasks ?? null,
     readTaskSnapshot,
-    writeTaskSnapshot: (
+    writeTaskSnapshot: async (
       account: Account,
       listUrl: string,
       snapshot: TaskSnapshot<DavTask>,
       startedAt: number,
       signal?: AbortSignal,
-    ) =>
-      write(
+    ) => {
+      // Serialize in slices with yields between them: one synchronous pass
+      // over a large snapshot froze the tap frame for seconds (#219).
+      const stored: StoredTask[] = [];
+      for (const { url, etag, resource } of snapshot.tasks) {
+        if (signal?.aborted) return;
+        stored.push({ url, source: resource.serialize(), revision: etag });
+        if (stored.length % SNAPSHOT_SERIALIZE_CHUNK === 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+      }
+      await write(
         account,
         `tasks:${listUrl}`,
         {
           startedAt,
           syncToken: snapshot.syncToken,
           fullSyncAt: snapshot.fullSyncAt,
-          tasks: snapshot.tasks.map(({ url, etag, resource }) => ({
-            url,
-            source: resource.serialize(),
-            revision: etag,
-          })),
+          tasks: stored,
         } satisfies StoredTaskSnapshot,
         signal,
         startedAt,
-      ),
+      );
+    },
   };
 }
 

@@ -518,7 +518,7 @@ cannot authorize direct server writes. Explicit authorization failures
 hide saved server data. Storage failure falls back to network loading.
 Smart views do not persist their own snapshots.
 
-### Batched and incremental task refresh (Phase 3.3, #67, #176, and #210)
+### Batched and incremental task refresh (Phase 3.3, #67, #176, #210, and #219)
 
 Screen loads always start with an ETag-only `calendar-query` inventory. A
 saved snapshot revalidates bodies with matching strong ETags, and new,
@@ -538,6 +538,19 @@ per-resource GETs in a small parallel pool, or smaller batches, as
 appropriate. Mutation pre-flight checks (deletion, parent links, moves)
 still request calendar data and ETags in one complete `calendar-query`
 REPORT, with the same inventory fallback for oversized queries.
+
+Completing or reopening a task is optimistic (#219): the tap shows its
+target state immediately through a local overlay and the conditional write
+runs in the background, so rapid taps on consecutive tasks all register
+instead of landing in the dead window of a blocking write-plus-refresh.
+Writes for distinct tasks run in parallel; taps on the same task chain
+after the previous write and re-read its current revision first. A
+debounced single refresh (~1 s after the last write) reconciles with the
+server: overlays persist until the fresh snapshot confirms them, a rejected
+write rolls its overlay back and reports the error, and an unreachable
+server falls back to the local edit queue whose preview takes over. Caching
+a snapshot serializes task bodies in small slices with yields between them,
+so the cache write never freezes the tap frame on large lists.
 
 Only a complete successful refresh can replace the snapshot and apply
 removals. Malformed XML, failed report entries, missing batch responses,

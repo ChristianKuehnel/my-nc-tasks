@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Alert, Platform, TextInput } from 'react-native';
-import { TasksScreen } from '@/features/tasks/tasks-screen';
+import { TasksScreen, OPTIMISTIC_RECONCILE_DELAY_MS } from '@/features/tasks/tasks-screen';
 import { subscribeAutomaticTaskSync } from '@/features/tasks/use-automatic-task-sync';
 import * as service from '@/services/caldav';
 import { editBasicTask, parseVTodoResource } from '@/services/caldav/vtodo';
@@ -66,6 +66,7 @@ jest.mock('expo-crypto', () => ({ randomUUID: () => 'mock-uid' }));
 jest.mock('@/services/caldav', () => ({
   ...jest.requireActual('@/services/caldav'),
   listTasks: jest.fn(),
+  readTask: jest.fn(),
   refreshTaskSnapshot: jest.fn(),
   discoverCalendars: jest.fn(),
   moveTask: jest.fn(),
@@ -113,6 +114,12 @@ beforeEach(() => {
     return tasks ? { tasks, syncToken: null } : null;
   });
   jest.mocked(service.listTasks).mockResolvedValue([item]);
+  jest.mocked(service.readTask).mockImplementation(async (_account, _list, href) => {
+    const tasks = await service.listTasks(_account, _list);
+    const task = tasks.find(({ url }) => url === href);
+    if (!task) throw new service.CalDAVError('not_found', 'The task is no longer in this list.');
+    return task;
+  });
   jest
     .mocked(service.refreshTaskSnapshot)
     .mockImplementation(async (account, list, deps, snapshot) => {
@@ -354,7 +361,7 @@ it('shows sync progress in the header instead of shifting the list while syncing
   expect(screen.queryByText('Working…')).toBeNull();
 });
 
-it('processes a completion tap during a background refresh and re-reads the list after it', async () => {
+it('applies a completion tap during a background refresh immediately and reconciles afterwards', async () => {
   const completedItem = {
     ...item,
     etag: '"2"',
@@ -367,13 +374,15 @@ it('processes a completion tap during a background refresh and re-reads the list
     .mocked(service.refreshTaskSnapshot)
     // Initial load.
     .mockResolvedValueOnce({ tasks: [item], syncToken: 'https://example.test/first' })
-    // The automatic-sync refresh hangs until the tap takes it over (#210).
+    // The automatic-sync refresh hangs until the debounced reconciliation
+    // takes it over (#219).
     .mockImplementationOnce((_account, _list, deps) => {
       hungSignal = deps?.signal;
       return new Promise<never>(() => undefined);
     })
-    // The takeover re-reads the list after the write.
+    // The reconciliation re-reads the list after the write.
     .mockResolvedValue({ tasks: [completedItem], syncToken: 'https://example.test/after' });
+  const reconciles = interceptOptimisticReconciles();
   await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
   const circle = await screen.findByRole('checkbox', { name: 'Complete Buy milk', checked: false });
 
@@ -386,7 +395,8 @@ it('processes a completion tap during a background refresh and re-reads the list
   await fireEvent.changeText(screen.getByLabelText('New task title'), 'Buy tea');
   expect(screen.getByRole('button', { name: 'Add task' })).toBeEnabled();
 
-  // The tap is not swallowed: it takes over the refresh instead (#210).
+  // The tap is not swallowed: it paints immediately even though a background
+  // refresh is hung (#219).
   await act(async () => {
     await fireEvent.press(circle);
   });
@@ -397,13 +407,94 @@ it('processes a completion tap during a background refresh and re-reads the list
     { completed: true, at: expect.any(Date) },
     undefined,
   );
+  expect(
+    await screen.findByRole('button', { name: 'Completed tasks (1)', expanded: false }),
+  ).toBeOnTheScreen();
+
+  // The tap itself does not abort the hung refresh; the debounced
+  // reconciliation takes it over and re-reads the list (#219).
+  await act(async () => {
+    for (const reconcile of reconciles.splice(0)) reconcile();
+  });
   await waitFor(() => expect(hungSignal?.aborted).toBe(true));
-  // The write and the refresh reconcile: the list re-reads and shows the result.
   expect(service.refreshTaskSnapshot).toHaveBeenCalledTimes(3);
   expect(
     await screen.findByRole('button', { name: 'Completed tasks (1)', expanded: false }),
   ).toBeOnTheScreen();
   expect(screen.queryByRole('progressbar')).toBeNull();
+});
+
+it('registers every tap of a rapid completion run and reconciles with one refresh', async () => {
+  const task = (index: number) => ({
+    url: `${calendar.url}task-${index}.ics`,
+    etag: `"${index}"`,
+    resource: parseVTodoResource(
+      `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:task-${index}\r\nSUMMARY:Task ${index}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n`,
+    ),
+  });
+  const first = task(1);
+  const second = task(2);
+  const third = task(3);
+  jest.mocked(service.listTasks).mockResolvedValue([first, second, third]);
+  // The server writes hang: every tap must still paint immediately (#219).
+  const pendingWrites: (() => void)[] = [];
+  jest
+    .mocked(service.updateTask)
+    .mockImplementation(() => new Promise<void>((resolve) => pendingWrites.push(resolve)));
+  const reconciles = interceptOptimisticReconciles();
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  await screen.findByRole('checkbox', { name: 'Complete Task 1' });
+
+  for (const name of ['Task 1', 'Task 2', 'Task 3']) {
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('checkbox', { name: `Complete ${name}` }));
+    });
+  }
+  // All three taps landed without waiting for any server write.
+  expect(service.updateTask).toHaveBeenCalledTimes(3);
+  expect(
+    screen.getByRole('button', { name: 'Completed tasks (3)', expanded: false }),
+  ).toBeOnTheScreen();
+  expect(screen.queryByRole('checkbox', { name: /Complete Task/ })).toBeNull();
+
+  // Let the writes land, then fold them into debounced reconciliations.
+  const completed = [first, second, third].map((entry) => ({
+    ...entry,
+    etag: `"server-${entry.url}"`,
+    resource: parseVTodoResource(
+      entry.resource.serialize().replace('END:VTODO', 'STATUS:COMPLETED\r\nEND:VTODO'),
+    ),
+  }));
+  jest.mocked(service.listTasks).mockResolvedValue(completed);
+  await act(async () => {
+    for (const resolve of pendingWrites.splice(0)) resolve();
+  });
+  while (reconciles.length > 0) {
+    const reconcile = reconciles.shift()!;
+    await act(async () => {
+      reconcile();
+    });
+  }
+  // The server state confirms the taps; nothing was swallowed or duplicated.
+  expect(service.updateTask).toHaveBeenCalledTimes(3);
+  expect(
+    screen.getByRole('button', { name: 'Completed tasks (3)', expanded: false }),
+  ).toBeOnTheScreen();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(service.refreshTaskSnapshot).toHaveBeenCalledTimes(2);
+
+  // Reopening works the same way: every tap registers immediately (#219).
+  await fireEvent.press(screen.getByRole('button', { name: 'Completed tasks (3)' }));
+  for (const name of ['Task 1', 'Task 2', 'Task 3']) {
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('checkbox', { name: `Reopen ${name}` }));
+    });
+  }
+  expect(service.updateTask).toHaveBeenCalledTimes(6);
+  expect(screen.queryByRole('button', { name: 'Completed tasks (3)' })).toBeNull();
+  expect(
+    screen.getByRole('checkbox', { name: 'Complete Task 1', checked: false }),
+  ).toBeOnTheScreen();
 });
 
 it('reconciles from the complete server list and uses the prior snapshot for missing tasks', async () => {
@@ -1321,15 +1412,16 @@ it('starts with completed tasks collapsed and shows the chevron for the next act
 });
 
 /**
- * Captures the screen's zero-delay reveal timers so each progressive batch
- * is advanced explicitly (#210). Returns the queue of captured callbacks.
+ * Captures the screen's timers matching `matches` so they can be advanced
+ * explicitly instead of waiting for real time. Returns the queue of captured
+ * callbacks.
  */
-function interceptRevealBatches(): (() => void)[] {
+function interceptTimers(matches: (ms: number | undefined) => boolean): (() => void)[] {
   const realSetTimeout = globalThis.setTimeout;
-  const batches: (() => void)[] = [];
+  const captured: (() => void)[] = [];
   jest.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, ms?: number) => {
-    if (ms === 0 && typeof handler === 'function') {
-      batches.push(handler as () => void);
+    if (ms !== undefined && typeof handler === 'function' && matches(ms)) {
+      captured.push(handler as () => void);
       return 1;
     }
     return (realSetTimeout as unknown as typeof globalThis.setTimeout)(
@@ -1337,7 +1429,17 @@ function interceptRevealBatches(): (() => void)[] {
       ms,
     );
   }) as typeof globalThis.setTimeout);
-  return batches;
+  return captured;
+}
+
+/** Captures the zero-delay progressive-reveal batches (#210). */
+function interceptRevealBatches(): (() => void)[] {
+  return interceptTimers((ms) => ms === 0);
+}
+
+/** Captures the debounced optimistic-completion reconciliations (#219). */
+function interceptOptimisticReconciles(): (() => void)[] {
+  return interceptTimers((ms) => ms === OPTIMISTIC_RECONCILE_DELAY_MS);
 }
 
 it('reveals large lists in batches with a spinner instead of mounting every row at once', async () => {
