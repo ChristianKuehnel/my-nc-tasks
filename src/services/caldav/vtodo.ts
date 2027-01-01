@@ -426,6 +426,23 @@ export function readTaskRecurrence(source: string): TaskRecurrence {
   return validRule(rule) ? { kind: 'simple', rule } : { kind: 'unsupported' };
 }
 
+/**
+ * Recurrence is derived view data, and readTaskRecurrence re-parses its
+ * source with ical.js. Reading it per render pass froze large lists on every
+ * interaction (#210). Cache it per parsed resource instead: resources are
+ * immutable and serialize() returns the original source, so computing once
+ * per resource is sound. The WeakMap releases entries with their resource.
+ */
+const recurrenceByResource = new WeakMap<VTodoResource, TaskRecurrence>();
+
+export function taskRecurrenceOf(resource: VTodoResource): TaskRecurrence {
+  const cached = recurrenceByResource.get(resource);
+  if (cached) return cached;
+  const recurrence = readTaskRecurrence(resource.serialize());
+  recurrenceByResource.set(resource, recurrence);
+  return recurrence;
+}
+
 export function editTaskRecurrence(
   source: string,
   rule: SimpleTaskRecurrence | null,

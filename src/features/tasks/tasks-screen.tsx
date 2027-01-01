@@ -1,6 +1,7 @@
 import { randomUUID } from 'expo-crypto';
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   PanResponder,
@@ -26,7 +27,7 @@ import {
   listTasks,
   refreshTaskSnapshot,
   moveTask,
-  readTaskRecurrence,
+  taskRecurrenceOf,
   setTaskParent,
   updateTask,
   updateTaskRecurrence,
@@ -89,17 +90,24 @@ function TaskRow({
   const expanded =
     (canDelete && (menu === 'all' || menu === 'delete')) ||
     (canOrganize && (menu === 'all' || menu === 'hierarchy'));
-  const swipe = PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (_, { dx, dy, moveX }) =>
-      !busy &&
-      Math.abs(dx) > 24 &&
-      Math.abs(dx) > 2 * Math.abs(dy) &&
-      (dx > 0 ? moveX - dx > 24 && (canOrganize || expanded) : canDelete || expanded),
-    onPanResponderRelease: (_, { dx }) => {
-      if (dx < -44) setMenu(canDelete ? 'delete' : null);
-      if (dx > 44) setMenu(canOrganize ? 'hierarchy' : null);
-    },
-  });
+  // PanResponder.create is expensive; recreating it for every row on every
+  // render made large lists sluggish (#210). The gesture config only depends
+  // on these rarely changing values, so reuse it across renders.
+  const swipe = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponderCapture: (_, { dx, dy, moveX }) =>
+          !busy &&
+          Math.abs(dx) > 24 &&
+          Math.abs(dx) > 2 * Math.abs(dy) &&
+          (dx > 0 ? moveX - dx > 24 && (canOrganize || expanded) : canDelete || expanded),
+        onPanResponderRelease: (_, { dx }) => {
+          if (dx < -44) setMenu(canDelete ? 'delete' : null);
+          if (dx > 44) setMenu(canOrganize ? 'hierarchy' : null);
+        },
+      }),
+    [busy, canDelete, canOrganize, expanded],
+  );
   return (
     <View
       {...swipe.panHandlers}
@@ -244,7 +252,24 @@ const sectionStyles = StyleSheet.create({
   },
 });
 
+const revealStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 8,
+  },
+});
+
 type TaskNotice = { kind: 'warning' | 'error'; text: string };
+
+/**
+ * Rows beyond the first batch are revealed in later passes so a tap on a
+ * large list paints immediately and the spinner can run while the rest
+ * fills in (#210). A synchronous freeze cannot animate a spinner at all.
+ */
+const REVEAL_BATCH = 100;
 
 export function TasksScreen({
   session,
@@ -268,9 +293,22 @@ export function TasksScreen({
   const tasks = taskSnapshot?.tasks ?? null;
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  // Revealed batches restart for each structural change (subtree or
+  // completed-section toggle), so the paint right after a toggle never shows
+  // the stale, larger batch and a huge expansion fills in from batch one
+  // while the spinner runs (#210).
+  const [reveal, setReveal] = useState(() => ({
+    collapsed,
+    expanded: completedExpanded,
+    batches: 1,
+  }));
   const [title, setTitle] = useState('');
   const quickAddRef = useRef<TextInputInstance | null>(null);
-  const [busy, setBusy] = useState(!selected);
+  // busy = a user-triggered operation (run()) is in flight; refreshing = a
+  // read-only list refresh (initial load or automatic sync) is in flight.
+  // Only busy blocks interactions; refreshing keeps the UI fully usable (#210).
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(!selected);
   const [notice, setNotice] = useState<TaskNotice | null>(null);
   const [reminderCleanupFailed, setReminderCleanupFailed] = useState(false);
   const [stale, setStale] = useState(!selected);
@@ -280,6 +318,8 @@ export function TasksScreen({
   const [queueRevision, setQueueRevision] = useState(0);
   const [listRevision, setListRevision] = useState(0);
   const pending = useRef(false);
+  // The in-flight read-only refresh, so a user action can take it over (#210).
+  const refreshController = useRef<AbortController | null>(null);
   const autoUpdate = useRef<boolean | null>(null);
   const reloadQueueAfterRefresh = useRef(false);
   const accept = useCallback(
@@ -333,7 +373,7 @@ export function TasksScreen({
     if (refresh) {
       reloadQueueAfterRefresh.current = true;
       setStale(true);
-      setBusy(true);
+      setRefreshing(true);
       setListRevision((revision) => revision + 1);
     } else {
       setQueueRevision((revision) => revision + 1);
@@ -353,6 +393,9 @@ export function TasksScreen({
   useEffect(() => {
     if (selected) return;
     const controller = new AbortController();
+    refreshController.current = controller;
+    // Mount starts with refreshing=true for lists, and every later re-run is
+    // driven by applyAutoUpdate(), which sets refreshing beforehand.
     let active = true;
     const cached = calendar.canRead
       ? readCache.readTaskSnapshot(session, calendar.url).then((snapshot) => {
@@ -376,17 +419,22 @@ export function TasksScreen({
         }
       })
       .catch((err: unknown) => {
-        if (active) {
-          if (isAccessError(err)) setTaskSnapshot(null);
-          setNotice(taskFailure(err, true));
-        }
+        // A takeover by a user action (#210) owns the UI now and reports its
+        // own outcome; the abandoned refresh must not surface an error.
+        if (!active || controller.signal.aborted) return;
+        if (isAccessError(err)) setTaskSnapshot(null);
+        setNotice(taskFailure(err, true));
       })
       .finally(() => {
-        if (active) setBusy(false);
+        if (active && refreshController.current === controller) {
+          refreshController.current = null;
+          setRefreshing(false);
+        }
       });
     return () => {
       active = false;
       controller.abort();
+      if (refreshController.current === controller) refreshController.current = null;
     };
   }, [accept, calendar, listRevision, options, selected, session]);
 
@@ -399,15 +447,20 @@ export function TasksScreen({
   async function run(write?: () => Promise<unknown>, afterWrite?: () => void, local = false) {
     if (
       pending.current ||
-      busy ||
-      (write && !local && (stale || !calendar.canWrite || edits === null))
+      (write && !local && ((stale && !refreshing) || !calendar.canWrite || edits === null))
     )
       return;
+    // A user action during a read-only refresh takes it over: abort the
+    // background refresh and re-read the list after this run completes, so
+    // taps never get silently swallowed while syncing (#210).
+    const takeover = refreshController.current;
+    refreshController.current = null;
+    takeover?.abort();
     pending.current = true;
     setBusy(true);
     setNotice(null);
     let saved = false;
-    let refreshing = false;
+    let didRefresh = false;
     try {
       if (write) {
         const result = await write();
@@ -421,7 +474,7 @@ export function TasksScreen({
         onEditorRefresh?.();
         onBack();
       } else {
-        refreshing = true;
+        didRefresh = true;
         setStale(true);
         const previous: TaskSnapshot<SavedTask> | null = taskSnapshot && {
           ...taskSnapshot,
@@ -438,15 +491,22 @@ export function TasksScreen({
     } catch (err) {
       setStale(true);
       if (isAccessError(err)) setTaskSnapshot(null);
-      setNotice(taskFailure(err, refreshing, saved));
+      setNotice(taskFailure(err, didRefresh, saved));
     } finally {
       pending.current = false;
       setBusy(false);
+      // A takeover cleared the background refresh's ownership; this run owns
+      // the list state now, including its own post-write refresh.
+      setRefreshing(false);
       applyAutoUpdate();
     }
   }
 
-  const canWrite = calendar.canWrite && !stale;
+  // Offline staleness (no refresh running) keeps routing writes to the local
+  // queue, but a read-only refresh must not strip row affordances or block
+  // user actions: writes carry conditional revisions and the refresh is
+  // aborted when an action takes over (#210).
+  const canWrite = calendar.canWrite && (!stale || refreshing);
   const knownWritable = calendar.canWrite || calendar.cachedCanWrite === true;
 
   async function removeFinishedReminder(taskUrl: string) {
@@ -882,7 +942,8 @@ export function TasksScreen({
       }
     }
     const name = entry.summary || 'Untitled task';
-    const recurrence = readTaskRecurrence(item.resource.serialize());
+    // Cached per resource: the render pass must never re-parse task bodies (#210).
+    const recurrence = taskRecurrenceOf(item.resource);
     const revision = comparisonRevision(item);
     const mutable =
       edits !== null &&
@@ -939,6 +1000,9 @@ export function TasksScreen({
               : undefined
           }
           name={name}
+          /* Only a user operation in flight disables rows; a read-only refresh
+             keeps them tappable, and a run() list refresh keeps “open” safe
+             because opening does not go through run() (#210). */
           busy={busy && !stale}
           completed={isCompleted(item)}
           onOpen={() => {
@@ -979,6 +1043,28 @@ export function TasksScreen({
     );
   }
 
+  // Progressive reveal (#210): only the first revealedCount rows are mounted;
+  // later passes add more batches until the visible set is complete.
+  const rowsToShow = openRows.length + (completedExpanded ? completedRows.length : 0);
+  const structureChanged = reveal.collapsed !== collapsed || reveal.expanded !== completedExpanded;
+  const revealedCount = Math.min(
+    rowsToShow,
+    (structureChanged ? 1 : reveal.batches) * REVEAL_BATCH,
+  );
+  useEffect(() => {
+    if (revealedCount >= rowsToShow) return;
+    const timer = setTimeout(
+      () =>
+        setReveal({
+          collapsed,
+          expanded: completedExpanded,
+          batches: (structureChanged ? 1 : reveal.batches) + 1,
+        }),
+      0,
+    );
+    return () => clearTimeout(timer);
+  }, [revealedCount, rowsToShow, structureChanged, collapsed, completedExpanded, reveal.batches]);
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.groupBackground }}>
       <KeyboardAvoidingView
@@ -1004,18 +1090,24 @@ export function TasksScreen({
               <TaskIconButton
                 icon="refresh"
                 label="Refresh tasks"
-                disabled={busy}
-                busy={busy}
+                disabled={busy || refreshing}
+                busy={busy || refreshing}
                 onPress={() => void run()}
               />
             </View>
           )}
           {!knownWritable && <Text style={{ color: colors.muted }}>Read-only list</Text>}
-          {/* Gated with !busy: the sync progress spinner lives in the header, and this line
-              must not flash while a refresh is in flight (#210). */}
-          {!selected && stale && !busy && tasks !== null && notice?.kind !== 'warning' && (
-            <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
-          )}
+          {/* Gated with !busy/!refreshing: the sync progress spinner lives in
+              the header, and this line must not flash while a refresh is in
+              flight (#210). */}
+          {!selected &&
+            stale &&
+            !busy &&
+            !refreshing &&
+            tasks !== null &&
+            notice?.kind !== 'warning' && (
+              <Text style={{ color: colors.muted }}>Showing saved tasks</Text>
+            )}
           {notice && <Notice notice={notice} hasSnapshot={tasks !== null} />}
           {reminderCleanupFailed && (
             <Notice
@@ -1174,7 +1266,7 @@ export function TasksScreen({
               {tasks !== null && visibleTasks.length === 0 && (
                 <Text style={{ color: colors.muted }}>No tasks yet.</Text>
               )}
-              {!!openRows.length && <Group>{openRows}</Group>}
+              {!!openRows.length && <Group>{openRows.slice(0, revealedCount)}</Group>}
               {completedCount > 0 && (
                 <>
                   {openRows.length === 0 && (
@@ -1196,9 +1288,21 @@ export function TasksScreen({
                       </Text>
                       <Text style={{ color: colors.muted }}>{completedExpanded ? '⌃' : '⌄'}</Text>
                     </Pressable>
-                    {completedExpanded && completedRows}
+                    {completedExpanded &&
+                      completedRows.slice(0, Math.max(0, revealedCount - openRows.length))}
                   </Group>
                 </>
+              )}
+              {revealedCount < rowsToShow && (
+                <View
+                  style={revealStyles.row}
+                  accessible
+                  accessibilityRole="progressbar"
+                  accessibilityLabel="Showing more tasks"
+                >
+                  <ActivityIndicator size="small" color={colors.tint} />
+                  <Text style={{ color: colors.muted, fontSize: 13 }}>Showing more tasks…</Text>
+                </View>
               )}
             </>
           )}

@@ -4,6 +4,7 @@ import {
   editTaskRecurrence,
   parseVTodoResource,
   readTaskRecurrence,
+  taskRecurrenceOf,
 } from '@/services/caldav/vtodo';
 
 function task(...lines: string[]): string {
@@ -81,6 +82,30 @@ describe('task recurrence', () => {
     expect(() => editTaskRecurrence(source, rule, { ...start, value: '2026-11-28' })).toThrow(
       'Due must be after start',
     );
+  });
+
+  it('caches the derived recurrence per resource instead of re-parsing per read', () => {
+    const resource = parseVTodoResource(task('RRULE:FREQ=DAILY;INTERVAL=2'));
+    const first = taskRecurrenceOf(resource);
+    expect(first).toEqual({ kind: 'simple', rule: { frequency: 'DAILY', interval: 2 } });
+    // The same resource object returns the identical cached value: render
+    // passes must never re-parse a task body (#210).
+    expect(taskRecurrenceOf(resource)).toBe(first);
+  });
+
+  it('matches readTaskRecurrence and caches independently per resource', () => {
+    const sources = [
+      task(),
+      task('RRULE:FREQ=YEAR\r\n LY'),
+      task('RRULE:FREQ=DAILY;COUNT=4'),
+      task().replace('DTSTART;VALUE=DATE:20261126\r\n', ''),
+    ];
+    for (const source of sources) {
+      const expected = readTaskRecurrence(source);
+      // Two parses of one source are distinct resources, each cached once.
+      expect(taskRecurrenceOf(parseVTodoResource(source))).toEqual(expected);
+      expect(taskRecurrenceOf(parseVTodoResource(source))).toEqual(expected);
+    }
   });
 
   it('uses the captured revision and never retries a conflict', async () => {

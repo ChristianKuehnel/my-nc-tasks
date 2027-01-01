@@ -16,7 +16,7 @@ export {
   setTaskParent,
   moveTask,
 } from './tasks';
-export { readTaskRecurrence } from './vtodo';
+export { readTaskRecurrence, taskRecurrenceOf } from './vtodo';
 export type { DavTask } from './tasks';
 export type {
   BasicTaskChange,

@@ -354,6 +354,58 @@ it('shows sync progress in the header instead of shifting the list while syncing
   expect(screen.queryByText('Working…')).toBeNull();
 });
 
+it('processes a completion tap during a background refresh and re-reads the list after it', async () => {
+  const completedItem = {
+    ...item,
+    etag: '"2"',
+    resource: parseVTodoResource(
+      item.resource.serialize().replace('END:VTODO', 'STATUS:COMPLETED\r\nEND:VTODO'),
+    ),
+  };
+  let hungSignal: AbortSignal | undefined;
+  jest
+    .mocked(service.refreshTaskSnapshot)
+    // Initial load.
+    .mockResolvedValueOnce({ tasks: [item], syncToken: 'https://example.test/first' })
+    // The automatic-sync refresh hangs until the tap takes it over (#210).
+    .mockImplementationOnce((_account, _list, deps) => {
+      hungSignal = deps?.signal;
+      return new Promise<never>(() => undefined);
+    })
+    // The takeover re-reads the list after the write.
+    .mockResolvedValue({ tasks: [completedItem], syncToken: 'https://example.test/after' });
+  await render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+  const circle = await screen.findByRole('checkbox', { name: 'Complete Buy milk', checked: false });
+
+  const notify = jest.mocked(subscribeAutomaticTaskSync).mock.calls[0][1];
+  await act(async () => notify({ status: 'complete', applied: 0, refreshList: true }));
+  await waitFor(() => expect(service.refreshTaskSnapshot).toHaveBeenCalledTimes(2));
+  // The refresh shows its progress in the header and keeps the list usable.
+  expect(screen.getByRole('progressbar', { name: 'Syncing tasks' })).toBeOnTheScreen();
+  expect(screen.queryByText('Showing saved tasks')).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText('New task title'), 'Buy tea');
+  expect(screen.getByRole('button', { name: 'Add task' })).toBeEnabled();
+
+  // The tap is not swallowed: it takes over the refresh instead (#210).
+  await act(async () => {
+    await fireEvent.press(circle);
+  });
+  expect(service.updateTask).toHaveBeenCalledWith(
+    session,
+    calendar,
+    item,
+    { completed: true, at: expect.any(Date) },
+    undefined,
+  );
+  await waitFor(() => expect(hungSignal?.aborted).toBe(true));
+  // The write and the refresh reconcile: the list re-reads and shows the result.
+  expect(service.refreshTaskSnapshot).toHaveBeenCalledTimes(3);
+  expect(
+    await screen.findByRole('button', { name: 'Completed tasks (1)', expanded: false }),
+  ).toBeOnTheScreen();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+});
+
 it('reconciles from the complete server list and uses the prior snapshot for missing tasks', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   const completed = {
@@ -1266,6 +1318,107 @@ it('starts with completed tasks collapsed and shows the chevron for the next act
     screen.getByRole('button', { name: 'Completed tasks (1)', expanded: false }),
   ).toHaveTextContent(/⌄$/);
   expect(service.listTasks).toHaveBeenCalledTimes(1);
+});
+
+/**
+ * Captures the screen's zero-delay reveal timers so each progressive batch
+ * is advanced explicitly (#210). Returns the queue of captured callbacks.
+ */
+function interceptRevealBatches(): (() => void)[] {
+  const realSetTimeout = globalThis.setTimeout;
+  const batches: (() => void)[] = [];
+  jest.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler, ms?: number) => {
+    if (ms === 0 && typeof handler === 'function') {
+      batches.push(handler as () => void);
+      return 1;
+    }
+    return (realSetTimeout as unknown as typeof globalThis.setTimeout)(
+      handler as Parameters<typeof realSetTimeout>[0],
+      ms,
+    );
+  }) as typeof globalThis.setTimeout);
+  return batches;
+}
+
+it('reveals large lists in batches with a spinner instead of mounting every row at once', async () => {
+  const batches = interceptRevealBatches();
+  try {
+    const many = Array.from({ length: 250 }, (_, index) => ({
+      url: `${calendar.url}task-${index}.ics`,
+      etag: `"${index}"`,
+      resource: parseVTodoResource(
+        `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:task-${index}\r\nSUMMARY:Task ${index}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n`,
+      ),
+    }));
+    jest.mocked(service.listTasks).mockResolvedValue(many);
+    await act(async () => {
+      render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+    });
+
+    // The first paint mounts one batch and keeps the spinner visible (#210).
+    expect(screen.getAllByRole('button', { name: /^Open Task \d+$/ })).toHaveLength(100);
+    expect(screen.getByRole('progressbar', { name: 'Showing more tasks' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Open Task 199' })).toBeNull();
+
+    // Each macrotask adds one batch while the spinner keeps running.
+    await act(async () => {
+      for (const batch of batches.splice(0)) batch();
+    });
+    expect(screen.getAllByRole('button', { name: /^Open Task \d+$/ })).toHaveLength(200);
+    expect(screen.getByRole('progressbar', { name: 'Showing more tasks' })).toBeOnTheScreen();
+
+    // The final batch completes the list and retires the spinner.
+    await act(async () => {
+      for (const batch of batches.splice(0)) batch();
+    });
+    expect(screen.getAllByRole('button', { name: /^Open Task \d+$/ })).toHaveLength(250);
+    expect(screen.queryByRole('progressbar', { name: 'Showing more tasks' })).toBeNull();
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
+
+it('restarts the reveal with a spinner when a large completed section expands', async () => {
+  const batches = interceptRevealBatches();
+  try {
+    const vtodo = (uid: string, summary: string, completed: boolean) =>
+      parseVTodoResource(
+        `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:${uid}\r\nSUMMARY:${summary}\r\n${
+          completed ? 'STATUS:COMPLETED\r\n' : ''
+        }END:VTODO\r\nEND:VCALENDAR\r\n`,
+      );
+    const openTasks = Array.from({ length: 10 }, (_, index) => ({
+      url: `${calendar.url}open-${index}.ics`,
+      etag: `"o${index}"`,
+      resource: vtodo(`open-${index}`, `Open task ${index}`, false),
+    }));
+    const doneTasks = Array.from({ length: 150 }, (_, index) => ({
+      url: `${calendar.url}done-${index}.ics`,
+      etag: `"d${index}"`,
+      resource: vtodo(`done-${index}`, `Done task ${index}`, true),
+    }));
+    jest.mocked(service.listTasks).mockResolvedValue([...openTasks, ...doneTasks]);
+    await act(async () => {
+      render(<TasksScreen session={session} calendar={calendar} onBack={jest.fn()} />);
+    });
+
+    // Collapsed: the ten open rows paint fully and no spinner shows.
+    expect(screen.getAllByRole('button', { name: /^Open Open task \d+$/ })).toHaveLength(10);
+    expect(screen.queryByRole('progressbar', { name: 'Showing more tasks' })).toBeNull();
+
+    // Expanding the 150-entry section reveals one batch at a time.
+    await fireEvent.press(screen.getByRole('button', { name: 'Completed tasks (150)' }));
+    expect(screen.getAllByRole('button', { name: /^Open Done task \d+$/ })).toHaveLength(90);
+    expect(screen.getByRole('progressbar', { name: 'Showing more tasks' })).toBeOnTheScreen();
+
+    await act(async () => {
+      for (const batch of batches.splice(0)) batch();
+    });
+    expect(screen.getAllByRole('button', { name: /^Open Done task \d+$/ })).toHaveLength(150);
+    expect(screen.queryByRole('progressbar', { name: 'Showing more tasks' })).toBeNull();
+  } finally {
+    jest.restoreAllMocks();
+  }
 });
 
 it('keeps deletion out of the row until the actions menu is opened', async () => {

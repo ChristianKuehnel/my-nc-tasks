@@ -1,8 +1,8 @@
 import { CalDAVError } from './http';
 import {
-  listTasks,
   prepareTaskMoveTarget,
   sendConditionalTaskMove,
+  snapshotTasks,
   type DavTask,
   type PreparedTaskMove,
   type TaskReadDeps,
@@ -146,8 +146,8 @@ export async function replayTaskGroupMove(
   }
   // Read the source first: a previous in-flight MOVE could still be
   // committing, so a newer destination read gives it a chance to appear.
-  const sourceTasks = await listTasks(credentials, source, deps);
-  const destinationTasks = await listTasks(credentials, destination, deps);
+  const sourceTasks = await snapshotTasks(credentials, source, deps);
+  const destinationTasks = await snapshotTasks(credentials, destination, deps);
   const sourceByUrl = new Map(sourceTasks.map((task) => [task.url, task]));
   const destinationByUrl = new Map(destinationTasks.map((task) => [task.url, task]));
   const uids = new Set(originals.map(({ resource }) => resource.occurrences[0].uid));
