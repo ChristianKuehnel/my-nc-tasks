@@ -526,6 +526,16 @@ should clear. A scheduled time confirms a pending request, not that iOS
 displayed the reminder; check Notification Center if no lock screen
 alert appeared.
 
+If a reminder does not arrive at its scheduled time (#171), check iOS
+Focus and Notification Center before treating it as lost: a locked
+iPhone receives reminders there silently, and an active Focus mode can
+deliver several reminders together when it ends. Compare the arrival
+time with the scheduled time shown in the editor, and rerun the check
+with one moved and one unchanged task on the same phone. Each reminder
+is one absolute native trigger set when it is saved; the app never
+reschedules a moved reminder, so different scheduled times must arrive
+at different moments.
+
 For foreground delivery (#114), save a reminder a few minutes ahead.
 Reload Expo Go, return to the list overview, and leave the app visible
 until the reminder fires. Expect one iOS banner with the task title and

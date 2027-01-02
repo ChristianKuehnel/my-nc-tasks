@@ -174,6 +174,13 @@ it.each([
   }
   expect([...pending.values()]).toEqual([original]);
   expect(notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+  // The single native request keeps its original absolute DATE trigger
+  // (#171): a move rebinds the association, never reschedules delivery.
+  expect(notifications.scheduleNotificationAsync).toHaveBeenCalledWith(
+    expect.objectContaining({
+      trigger: { type: notifications.SchedulableTriggerInputTypes.DATE, date: at },
+    }),
+  );
   expect(notifications.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
   await restarted.removeTaskReminder(outcome === 'rejected' ? key : destination);
   expect(notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith(original.identifier);
@@ -273,6 +280,24 @@ it.each([null, '   '])(
     );
   },
 );
+
+it('schedules the chosen instant as the native DATE trigger (#171)', async () => {
+  jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(allowed);
+  const at = new Date(Date.now() + 120_000);
+  const later = new Date(at.getTime() + 60_000);
+  await saveTaskReminder(key, at, 'Water the plants');
+  await saveTaskReminder(key, later, 'Water the seedlings');
+  // expo-notifications parses only `{ type: 'date', date }` into the native
+  // absolute trigger; an object without `date` would deliver immediately.
+  expect(
+    jest
+      .mocked(notifications.scheduleNotificationAsync)
+      .mock.calls.map(([request]) => request.trigger),
+  ).toEqual([
+    { type: notifications.SchedulableTriggerInputTypes.DATE, date: at },
+    { type: notifications.SchedulableTriggerInputTypes.DATE, date: later },
+  ]);
+});
 
 it('does not schedule without permission or for a past instant', async () => {
   jest.mocked(notifications.getPermissionsAsync).mockResolvedValue(denied);
