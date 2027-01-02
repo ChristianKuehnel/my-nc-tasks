@@ -48,6 +48,13 @@ Adapt to the actual Expo SDK layout; do not invent unsupported folders.
 - No telemetry by default. Secrets, credentials, tokens, and task data are sensitive:
   never commit them, log them, or embed them in fixtures.
 
+## Release and TestFlight rules
+
+- **Bump the version on every TestFlight upload.** Before building and uploading
+  a build to TestFlight, increment the minor version in `app.json`
+  (e.g. `0.2.0` → `0.3.0`) and increase the iOS build number.
+  Never upload two distinct builds under the same version.
+
 ## Code quality rules
 
 - TypeScript strict mode; no casual `any`; no `@ts-ignore` to hide real errors.
