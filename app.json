@@ -12,7 +12,10 @@
         "light": "./assets/branding/icon-light.png",
         "dark": "./assets/branding/icon-dark.png"
       },
-      "bundleIdentifier": "dev.mync.tasks"
+      "bundleIdentifier": "dev.mync.tasks",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "dev.mync.tasks",
