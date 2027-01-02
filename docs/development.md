@@ -504,6 +504,28 @@ iPhone. Reconnect and verify it is deleted in Nextcloud. In a separate
 test, edit that task in the browser while the iPhone is still offline;
 reconnecting should show a sync conflict and leave the server task intact.
 
+### Offline and resilience matrix (Phase 3.6, #223)
+
+The resilience guarantees are proven by deterministic tests that run without
+a live Nextcloud server. Use this matrix to find the covering test for a
+scenario and the matching device procedure; the procedures above (queued
+edits, cached reads, reminders) remain the source of truth for on-device
+verification on a physical iPhone.
+
+| Scenario                                               | Deterministic coverage                                                                                                                                                                                                                                                                                                                    | Device check                                                                                                |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Reconnect after a remote change (field-level conflict) | `task-edit-queue.test.ts` (replay stops at a conflict, keeps the edit, re-queues selected fields); `task-sync-conflicts.test.tsx` (comparison offers only differing fields, applies only the selected ones, never mutates the server resource, UID mismatch guard, readable failure messages)                                             | Queued-edits section: offline title + Nextcloud notes, then **Compare with Nextcloud**                      |
+| Interrupted replay (abort mid-sync)                    | `task-edit-queue.test.ts`: an abort before any write leaves the queue byte-identical for create/edit/delete/move and resumes each resource exactly once; an abort between two edits acknowledges only the confirmed one and resumes at the next                                                                                           | Force-quit Expo Go during a reconnect sync, reopen the app, and confirm each queued edit lands exactly once |
+| Transient failures (network error, HTTP 5xx)           | `task-edit-queue.test.ts`: the edit stays retryable and intact, nothing is acknowledged, and a retry completes with the original conditional revision                                                                                                                                                                                     | Reconnect through a brief Wi-Fi drop; the pending edit syncs without duplicates                             |
+| Lost write response (HTTP 412) and invalid sync token  | `tasks.test.ts` (412 read-back paths, sync-token rejection triggers a full rebuild); `task-edit-queue.test.ts` (read-back failures keep the write saved)                                                                                                                                                                                  | Not separately reproducible on demand; covered by the conflict procedure above                              |
+| Process restart (cold start)                           | `task-edit-queue.test.ts` (pending payloads and conflicts persist across reopening the SQLite database; a move resumes after restart and a lost middle MOVE response); `read-cache.test.ts` (the sync token survives cache writes and reopens); `task-reminders.test.ts` (bindings survive a simulated restart; a move never reschedules) | Queue an edit offline, force-quit, reopen, and reconnect                                                    |
+| Airplane mode and reconnect                            | `read-cache.test.ts` (cached reads stay available offline); `use-automatic-task-sync.test.tsx` (reconnect sync, backoff after transient failures, stop on conflict, abort on pause)                                                                                                                                                       | Queued-edits and cached-reads sections                                                                      |
+
+The shared invariant behind all of these: a queued edit is acknowledged only
+after a confirmed server write or an exact read-back, replays reuse the
+original conditional revision, and an interrupted replay resumes idempotently
+— no duplicate writes, no lost edits, no silent data loss.
+
 ### Local reminders on iPhone (#106)
 
 In Expo Go open a task, tap **Remind me**, and use the native iOS date
