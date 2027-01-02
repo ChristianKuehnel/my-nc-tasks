@@ -51,9 +51,27 @@ Adapt to the actual Expo SDK layout; do not invent unsupported folders.
 ## Release and TestFlight rules
 
 - **Bump the version on every TestFlight upload.** Before building and uploading
-  a build to TestFlight, increment the minor version in `app.json`
-  (e.g. `0.2.0` → `0.3.0`) and increase the iOS build number.
-  Never upload two distinct builds under the same version.
+  a build to TestFlight, increment the user-facing version in `app.json`
+  (keep `package.json` in sync) and let EAS auto-increment the iOS build
+  number. Never upload two distinct builds under the same version.
+- **Versioning convention:** bump the **minor** version for feature releases
+  (e.g. `0.3.0` → `0.4.0`) and the **patch** version for fixes
+  (e.g. `0.3.0` → `0.3.1`). Every upload gets a new version regardless.
+- **Tag every release.** After the release build is uploaded, create an
+  annotated git tag `v<version>` (e.g. `v0.3.0`) on the release commit on
+  `main` and push it (`git push origin v<version>`), so every TestFlight
+  build can be traced back to its exact source.
+- **Publish a GitHub release** from the tag with notes summarizing the
+  version, the EAS build ID, and the changes since the previous release
+  (source: `CHANGELOG.md`).
+- **Release checklist (fixed order):**
+  1. Version-bump PR merged into `main` (green CI).
+  2. Production build: `eas build --platform ios --profile production`.
+  3. Submit: `eas submit --platform ios --profile production --latest`.
+  4. Verify processing finished in App Store Connect (build visible in TestFlight).
+  5. Tag the release commit `v<version>` and push the tag.
+  6. Create the GitHub release from the tag.
+  7. Update `CHANGELOG.md` if not already done in the version-bump PR.
 
 ## Code quality rules
 

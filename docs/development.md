@@ -664,6 +664,9 @@ information, task content, or logs. Review any details before posting them.
 Set the user-facing version in `app.json` and keep `package.json` in sync.
 The production iOS profile increments the remote EAS build number for
 each new build; it does not change the user-facing version.
+Every released version is tagged in git as `v<version>` and published as a
+GitHub release; the tags are the reference for tracing a TestFlight build
+back to its source (see the release checklist in `AGENTS.md`).
 
 EAS Build is used to compile and sign the app. The installed app does not use
 Expo Update; deliver changes in a new TestFlight or App Store build. See the
