@@ -688,3 +688,126 @@ it('does not continue a group if a new outside task points to a member', async (
   expect(fetchImpl).toHaveBeenCalledTimes(2);
   expect(await queue.first(account)).toMatchObject({ kind: 'task-group-move', conflicted: 1 });
 });
+
+// ---------------------------------------------------------------------------
+// Interruption and failure injection (#223): an interrupted replay or a
+// transient failure must leave the queue resumable — no duplicate writes, no
+// lost edits, and no acknowledgement without a confirmed server write.
+// ---------------------------------------------------------------------------
+
+async function enqueueKind(kind: 'create' | 'edit' | 'delete' | 'move') {
+  if (kind === 'create') {
+    await queue.enqueueCreation(account, calendar, 'new-task', 'New task', new Date());
+  } else if (kind === 'edit') {
+    await queue.enqueue(account, calendar, task, change);
+  } else if (kind === 'delete') {
+    await queue.enqueueDeletion(account, calendar, task);
+  } else {
+    await queue.enqueueMove(account, calendar, destination, task);
+    discover.mockResolvedValue({ ...discovered, calendars: [calendar, destination] });
+  }
+  return (await queue.first(account))!;
+}
+
+it.each(['create', 'edit', 'delete', 'move'] as const)(
+  'resumes an interrupted %s replay idempotently after an abort before any write',
+  async (kind) => {
+    const original = await enqueueKind(kind);
+    const controller = new AbortController();
+    controller.abort();
+    const fetchImpl = jest.fn();
+    await expect(
+      createTaskEditReplayer(queue, { fetchImpl })(account, controller.signal),
+    ).resolves.toMatchObject({ status: 'failed', applied: 0, pendingId: original.id });
+    // Nothing was sent and nothing changed: the edit is byte-identical.
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await queue.first(account)).toEqual(original);
+
+    // The next attempt writes each resource exactly once.
+    const fetch =
+      kind === 'create'
+        ? jest.fn().mockResolvedValueOnce(new Response(null, { status: 201 }))
+        : kind === 'edit'
+          ? jest.fn().mockResolvedValueOnce(new Response(null, { status: 204 }))
+          : kind === 'delete'
+            ? jest
+                .fn()
+                .mockResolvedValueOnce(taskSnapshot({ url: task.url, etag: task.etag, source }))
+                .mockResolvedValueOnce(new Response(null, { status: 204 }))
+            : jest
+                .fn()
+                .mockResolvedValueOnce(taskSnapshot({ url: task.url, etag: task.etag, source }))
+                .mockResolvedValueOnce(taskSnapshot())
+                .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(createTaskEditReplayer(queue, { fetchImpl: fetch })(account)).resolves.toEqual({
+      status: 'complete',
+      applied: 1,
+    });
+    expect(fetch).toHaveBeenCalledTimes(kind === 'delete' ? 2 : kind === 'move' ? 3 : 1);
+    expect(await queue.first(account)).toBeNull();
+  },
+);
+
+it('keeps the queue resumable when an abort interrupts a replay between two edits', async () => {
+  await queue.enqueue(account, calendar, task, change);
+  await queue.enqueue(account, calendar, second, change);
+  const controller = new AbortController();
+  // The first write confirms, then the signal trips before the next one.
+  const fetchImpl = jest.fn().mockImplementation(async () => {
+    controller.abort();
+    return new Response(null, { status: 204 });
+  });
+  await expect(
+    createTaskEditReplayer(queue, { fetchImpl })(account, controller.signal),
+  ).resolves.toMatchObject({ status: 'failed', applied: 1 });
+  // The confirmed edit was acknowledged; the second was never sent.
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(fetchImpl).toHaveBeenCalledWith(task.url, expect.anything());
+  expect(await queue.first(account)).toMatchObject({ taskUrl: second.url, conflicted: 0 });
+  expect(sqlite.prepare('SELECT count(*) AS count FROM pending_operations').get()).toMatchObject({
+    count: 1,
+  });
+
+  const retry = jest.fn().mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await expect(createTaskEditReplayer(queue, { fetchImpl: retry })(account)).resolves.toEqual({
+    status: 'complete',
+    applied: 1,
+  });
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledWith(second.url, expect.anything());
+  expect(await queue.first(account)).toBeNull();
+});
+
+it.each(['a network error', 'HTTP 503'] as const)(
+  'retains an edit after a transient %s and completes on retry',
+  async (failure) => {
+    await queue.enqueue(account, calendar, task, change);
+    const original = (await queue.first(account))!;
+    const fetchImpl = jest.fn().mockImplementationOnce(async () => {
+      if (failure === 'HTTP 503') return new Response(null, { status: 503 });
+      throw new Error('Network request failed');
+    });
+    await expect(createTaskEditReplayer(queue, { fetchImpl })(account)).resolves.toMatchObject({
+      status: 'failed',
+      applied: 0,
+      pendingId: original.id,
+    });
+    // A transient failure is not a conflict: the edit stays retryable, intact.
+    expect(await queue.first(account)).toEqual(original);
+
+    const retry = jest.fn().mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(createTaskEditReplayer(queue, { fetchImpl: retry })(account)).resolves.toEqual({
+      status: 'complete',
+      applied: 1,
+    });
+    expect(retry).toHaveBeenCalledWith(
+      task.url,
+      expect.objectContaining({
+        method: 'PUT',
+        headers: expect.objectContaining({ 'If-Match': task.etag }),
+        body: source.replace('SUMMARY:Old', 'SUMMARY:Updated'),
+      }),
+    );
+    expect(await queue.first(account)).toBeNull();
+  },
+);
